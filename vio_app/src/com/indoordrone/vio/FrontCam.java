@@ -225,7 +225,10 @@ public class FrontCam implements SensorEventListener {
     private volatile long calibEnd;
     private long calibLen;
     public volatile int calibPhase;        // 0 idle, 1 = measuring bias, 2 = measuring +-max after bias removal
-    public volatile boolean dband = true, useBias = true;
+    public volatile boolean dband = true, useBias = true, zupt = true;
+    public volatile int calibGen;          // +1 each time a calibration finishes (the phone was still: velocity = 0)
+    public final float[] corrLin = new float[3];   // accel after bias + deadband (device axes)
+    private double stillT;                 // how long all axes have stayed inside the deadband
 
     /** Phase 1 (N s still): bias = integrated velocity / N. Phase 2 (next N s still): thresh = max |accel - bias|. */
     public synchronized void startCalib(double seconds) {
@@ -265,6 +268,7 @@ public class FrontCam implements SensorEventListener {
                         calibEnd = e.timestamp + calibLen;
                     } else {
                         System.arraycopy(calibMax, 0, thresh, 0, 3);
+                        calibGen++;
                         calibPhase = 0;
                         calibEnd = 0;
                     }
@@ -279,8 +283,12 @@ public class FrontCam implements SensorEventListener {
                     if (Math.abs(ay) <= thresh[1]) ay = 0;
                     if (Math.abs(az) <= thresh[2]) az = 0;
                 }
+                corrLin[0] = ax; corrLin[1] = ay; corrLin[2] = az;
+                boolean calibrated = thresh[0] + thresh[1] + thresh[2] > 0;
+                stillT = (calibrated && ax == 0 && ay == 0 && az == 0) ? stillT + dt : 0;
+                float still = (zupt && stillT >= 0.3) ? 1 : 0;      // 0.3 s inside the deadband -> standing still
                 imuQ.add(new float[]{Rwd[0] * ax + Rwd[1] * ay + Rwd[2] * az, Rwd[3] * ax + Rwd[4] * ay + Rwd[5] * az,
-                        Rwd[6] * ax + Rwd[7] * ay + Rwd[8] * az, dt});
+                        Rwd[6] * ax + Rwd[7] * ay + Rwd[8] * az, dt, still});
                 if (imuQ.size() > 4000) imuQ.subList(0, 2000).clear();
             }
             return;

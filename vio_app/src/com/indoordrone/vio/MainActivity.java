@@ -230,11 +230,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     /** IMU-only position: integrate gravity-free acceleration twice (drifts fast; kept for comparison). */
+    private int seenCalibGen;
+
     private boolean imuStep(float[][] q) {
+        if (front.calibGen != seenCalibGen) { seenCalibGen = front.calibGen; imuVel[0] = imuVel[1] = imuVel[2] = 0; }
         double c = Math.cos(yawOff), sn = Math.sin(yawOff);
         for (float[] a : q) {
             double fx = a[0], fy = a[2], fz = -a[1];                      // GRV Z-up -> Y-up
             double ax = fx * c + fz * sn, az = -fx * sn + fz * c;
+            if (a.length > 4 && a[4] > 0) { imuVel[0] = imuVel[1] = imuVel[2] = 0; continue; }   // zero-velocity update
             imuVel[0] += ax * a[3]; imuVel[1] += fy * a[3]; imuVel[2] += az * a[3];
             drPos[0] += imuVel[0] * a[3]; drPos[1] += imuVel[1] * a[3]; drPos[2] += imuVel[2] * a[3];
         }
@@ -251,10 +255,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             fx = ux * c + uz * sn; fy = wz; fz = -ux * sn + uz * c;
         }
         float[] th = front.thresh;
-        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d\n",
+        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d\n",
                 a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, imuVel[0], imuVel[1], imuVel[2],
                 th[0], th[1], th[2], front.calibRemaining(), front.dband ? 1 : 0,
-                front.bias[0], front.bias[1], front.bias[2], front.useBias ? 1 : 0, front.calibPhase));
+                front.bias[0], front.bias[1], front.bias[2], front.useBias ? 1 : 0, front.calibPhase,
+                front.corrLin[0], front.corrLin[1], front.corrLin[2], front.zupt ? 1 : 0));
     }
 
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
@@ -302,6 +307,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 case "calib": { double sec = 3; try { sec = Double.parseDouble(val); } catch (Exception ignored) { } front.startCalib(Math.max(0.5, Math.min(60, sec))); break; }
                 case "dband": front.dband = on; break;
                 case "bias": front.useBias = on; break;
+                case "zupt": front.zupt = on; break;
                 case "aruco": useAruco = on; resetEval = true; break;
                 case "back": setBack(on); resetEval = true; break;
                 case "reset": resetEval = true; break;
