@@ -154,7 +154,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         recBtn = btn(row, v -> command("rec", wantRec ? "0" : "1"));
         bMode = btn(row, v -> command("scanner", scanner ? "0" : "1"));
         bSave = btn(row, v -> command("savemap", ""));
-        bBack = btn(row2, v -> command("back", backOn ? "0" : "1"));
+        bBack = btn(row2, v -> command("back", wantBack ? "0" : "1"));
         bVio = btn(row2, v -> command("vio", useVio ? "0" : "1"));
         bFront = btn(row2, v -> command("front", useFront ? "0" : "1"));
         bAr = btn(row2, v -> command("aruco", useAruco ? "0" : "1"));
@@ -239,8 +239,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     // ---------------- controls (phone buttons and PC commands share this) ----------------
     private Button bClear, bMode, bSave, bBack, bVio, bFront, bAr, bEval;
-    private volatile boolean backOn = true;
-    private final Object sessLock = new Object();
+    private volatile boolean backOn = true;      // applied state (GL thread)
+    private volatile boolean wantBack = true;    // requested state (UI / PC)
 
     private Button btn(LinearLayout row, android.view.View.OnClickListener l) {
         Button b = new Button(this);
@@ -255,7 +255,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         recBtn.setText(wantRec ? "녹화 정지" : "녹화 시작");
         bMode.setText(scanner ? "모드: 스캐너" : "모드: 드론");
         bSave.setText("지도 저장");
-        bBack.setText(backOn ? "후면카메라 켬" : "후면카메라 끔");
+        bBack.setText(wantBack ? "후면카메라 켬" : "후면카메라 끔");
         bVio.setText(useVio ? "후면VIO 켬" : "후면VIO 끔");
         bFront.setText(useFront ? "전면VO 켬" : "전면VO 끔");
         bAr.setText(useAruco ? "ArUco 켬" : "ArUco 끔");
@@ -275,24 +275,26 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 case "clear": resetOrigin = true; trail.clear(); break;
                 case "scanner": scanner = on; break;
                 case "savemap": saveMapReq = true; break;
-                case "rec": if (backOn) wantRec = on; break;
+                case "rec": if (wantBack) wantRec = on; break;
                 default: return;
             }
             refreshButtons();
         });
     }
 
-    /** Back camera on/off = ARCore session resume/pause (VIO, ArUco, back preview and recording stop with it). */
-    private void setBack(boolean on) {
-        if (session == null || on == backOn) return;
-        synchronized (sessLock) {
-            try {
-                if (!on) { stopRec(); session.pause(); }
-                else session.resume();
-                backOn = on;
-            } catch (Exception e) {
-                info.setText("후면 카메라 전환 실패: " + e);
-            }
+    /** Back camera on/off = ARCore session resume/pause, applied on the GL thread between frames (no lock, no UI blocking). */
+    private void setBack(boolean on) { wantBack = on; }
+
+    private void applyBack(Session s) {
+        if (wantBack == backOn) return;
+        try {
+            if (!wantBack) { stopRec(); s.pause(); }
+            else s.resume();
+            backOn = wantBack;
+        } catch (Exception e) {
+            wantBack = backOn;
+            final String msg = e.toString();
+            runOnUiThread(() -> info.setText("후면 카메라 전환 실패: " + msg));
         }
     }
 
@@ -366,7 +368,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         Session s = session;
         if (s == null) return;
-        synchronized (sessLock) {
+        applyBack(s);
         if (!backOn) {
             try { frontOnlyStep(); }
             catch (Exception e) { final String msg = e.toString(); runOnUiThread(() -> info.setText("후면 끔 처리 오류: " + msg)); }
@@ -384,7 +386,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         } catch (Exception e) {
             final String msg = e.toString();
             runOnUiThread(() -> info.setText("오류: " + msg));
-        }
         }
     }
 
@@ -436,7 +437,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         lastUi = now;
         final String txt = String.format(Locale.US, "후면 카메라 끔 — 전면 VO만\n출처 %s  전면 %s  특징점 %d  %.0f fps  스케일 %.2f mm/px\nX %+7.3f  Z %+7.3f m  기수 %+6.1f°\n이동 %.2f m",
                 src, front.status, front.inliers, front.fps, scale * 1000, x, z, yaw, dist);
-        runOnUiThread(() -> { info.setText(txt); trail.invalidate(); });
+        runOnUiThread(() -> info.setText(txt));   // phone screen is not watched: trail is not redrawn (PC viewer shows it)
     }
 
     private void drawBackground() {
@@ -696,6 +697,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 (recording ? "● 녹화 중 " + recPath : (recPath.startsWith("녹화 실패") ? recPath : ""))
                         + "\n" + (scanner ? "[스캐너] " : "[드론] ") + mapMsg
                         + (scanner && !aruco.pendingString().isEmpty() ? "\n학습 중: " + aruco.pendingString() : ""));
-        runOnUiThread(() -> { info.setText(txt); trail.invalidate(); });
+        runOnUiThread(() -> info.setText(txt));   // phone screen is not watched: trail is not redrawn (PC viewer shows it)
     }
 }
