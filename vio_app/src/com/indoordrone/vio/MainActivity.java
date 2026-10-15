@@ -268,11 +268,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             fx = ux * c + uz * sn; fy = wz; fz = -ux * sn + uz * c;
         }
         float[] th = front.thresh;
-        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d,%d\n",
+        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d,%d,%.1f\n",
                 a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, pureVel[0], pureVel[1], pureVel[2],
                 th[0], th[1], th[2], front.calibRemaining(), front.dband ? 1 : 0,
                 front.bias[0], front.bias[1], front.bias[2], front.useBias ? 1 : 0, front.calibPhase,
-                front.corrLin[0], front.corrLin[1], front.corrLin[2], front.zupt ? 1 : 0, front.ownGravity ? 1 : 0));
+                front.corrLin[0], front.corrLin[1], front.corrLin[2], front.zupt ? 1 : 0, front.ownGravity ? 1 : 0,
+                front.lastAccTs > 0 ? (SystemClock.elapsedRealtimeNanos() - front.lastAccTs) * 1e-6 : -1));
     }
 
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */

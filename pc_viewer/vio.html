@@ -143,6 +143,7 @@
         <button id="gravBtn" class="on">중력 빼기: 자이로(빠름)</button>
       </div>
       <div class="muted" id="calibState" style="color:var(--hot)"></div>
+      <div class="kv sub"><span>IMU 지연 (센서 → 폰 처리)</span><b id="imudelay">–</b></div>
       <div class="kv sub"><span>치우침 (먼저 뺌) x · y · z</span><b id="bias">측정 전 (0)</b></div>
       <div class="kv sub"><span>문턱 (그다음 이하 = 0) x · y · z</span><b id="thr">측정 전 (0)</b></div>
       <div class="muted">측정이 끝나면 IMU 적분 속도를 0으로 리셋. 보정 후 값이 0.3초 동안 0이면 멈춘 것으로 보고 속도 0. 순서: 1단계 N초 → 그동안 쌓인 적분 속도 ÷ N = 치우침, 이후 계속 뺌. 2단계 N초 → 치우침 뺀 값의 ±최대 = 문턱, 이후 그 안은 0 취급. 총 2N초 가만히.</div>
@@ -392,6 +393,7 @@ es.onmessage = ev => {
       if (u.length >= 29) {
         ['c0', 'c1', 'c2'].forEach((id, k) => $(id).textContent = fmt(u[25 + k], 2));
         const zo = u[28] === 1;
+        if (u.length >= 31) $('imudelay').textContent = u[30] >= 0 ? u[30].toFixed(1) + ' ms' : '-';
         if (u.length >= 30) { const og = u[29] === 1; $('gravBtn').textContent = '중력 빼기: ' + (og ? '자이로(빠름)' : '안드로이드(느림)'); $('gravBtn').className = og ? 'on' : 'off'; }
         $('zuptBtn').textContent = '정지 시 속도 0: ' + (zo ? '켬' : '끔');
         $('zuptBtn').className = zo ? 'on' : 'off';

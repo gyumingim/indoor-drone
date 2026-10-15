@@ -46,7 +46,8 @@ public class FrontCam implements SensorEventListener {
 
     private final Context ctx;
     private final FrameServer frames;
-    private HandlerThread thread;
+    private HandlerThread thread, sensThread;
+    public volatile long lastAccTs;     // timestamp of the newest accel sample (for the delay readout)
     private Handler handler;
     private CameraDevice dev;
     private CameraCaptureSession sess;
@@ -108,12 +109,16 @@ public class FrontCam implements SensorEventListener {
         thread = new HandlerThread("front-cam");
         thread.start();
         handler = new Handler(thread.getLooper());
-        if (grv != null) sm.registerListener(this, grv, SensorManager.SENSOR_DELAY_FASTEST, handler);
+        // sensors get their own thread: on the camera thread they queued up behind the KLT image work (= delay)
+        sensThread = new HandlerThread("imu-sensors", android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+        sensThread.start();
+        Handler sh = new Handler(sensThread.getLooper());
+        if (grv != null) sm.registerListener(this, grv, SensorManager.SENSOR_DELAY_FASTEST, sh);
         Sensor lin = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
-        if (lin != null) sm.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, handler);
+        if (lin != null) sm.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, sh);
         Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), gyr = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_FASTEST, handler);
-        if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_GAME, handler);
+        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_FASTEST, sh);
+        if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_GAME, sh);
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             String id = null;
@@ -197,6 +202,7 @@ public class FrontCam implements SensorEventListener {
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
         if (sm != null) sm.unregisterListener(this);
         if (thread != null) thread.quitSafely();
+        if (sensThread != null) sensThread.quitSafely();
         sess = null; dev = null; reader = null;
         status = "꺼짐";
     }
@@ -254,6 +260,7 @@ public class FrontCam implements SensorEventListener {
         int type = e.sensor.getType();
         if (type == Sensor.TYPE_ACCELEROMETER) {
             System.arraycopy(e.values, 0, rawAcc, 0, 3);
+            lastAccTs = e.timestamp;
             if (ownGravity) {
                 float[] l;
                 synchronized (this) {
