@@ -241,6 +241,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         return q.length > 0;
     }
 
+    /** One "IMU;" line per frame for the PC viewer: raw accel, gyro, gravity-free accel (device), same in floor axes, IMU velocity. */
+    private void sendImu() {
+        float[] a = front.rawAcc, g = front.rawGyro, l = front.rawLin, R = front.worldFromDevice();
+        double fx = 0, fy = 0, fz = 0;
+        if (R != null) {
+            double wx = R[0] * l[0] + R[1] * l[1] + R[2] * l[2], wy = R[3] * l[0] + R[4] * l[1] + R[5] * l[2], wz = R[6] * l[0] + R[7] * l[1] + R[8] * l[2];
+            double c = Math.cos(yawOff), sn = Math.sin(yawOff), ux = wx, uz = -wy;   // GRV Z-up -> Y-up, then yaw into the floor frame
+            fx = ux * c + uz * sn; fy = wz; fz = -ux * sn + uz * c;
+        }
+        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+                a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, imuVel[0], imuVel[1], imuVel[2]));
+    }
+
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
     private static final double ASSUMED_CEILING_M = 2.0;
     private double frontScale() {
@@ -453,6 +466,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 frontVel[0], frontVel[1], frontVel[2], frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
                 -1.0, -1.0, -1.0, dist, flags, front.fps, 0.0f, "off", scaleMode(), front.status.replace(',', ' ').replace(' ', '_')));
         if (now - lastMapSend > 2000) { lastMapSend = now; server.send("MAP;" + aruco.mapString() + "\n"); }
+        sendImu();
         if (now - lastUi < 66) return;
         lastUi = now;
         final String txt = String.format(Locale.US, "후면 카메라 끔 — 전면 VO만\n출처 %s  전면 %s  특징점 %d  %.0f fps  스케일 %.2f mm/px\nX %+7.3f  Z %+7.3f m  기수 %+6.1f°\n이동 %.2f m",
@@ -688,6 +702,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             catch (Exception e) { mapMsg = "저장 실패: " + e.getMessage(); }
         }
         if (now - lastMapSend > 2000) { lastMapSend = now; server.send("MAP;" + aruco.mapString() + "\n"); }
+        sendImu();
         if (out == null) prevPos = null;
         int tags = ar != null ? ar.tags : 0;
         double rep = ar != null ? ar.reprojPx : 0;

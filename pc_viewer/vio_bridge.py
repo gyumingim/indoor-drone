@@ -77,6 +77,12 @@ def reader():
                 with lock:
                     for ln in lines:
                         txt = ln.decode("ascii", "ignore")
+                        if txt.startswith("IMU;"):
+                            try:
+                                state["imu"] = [float(v) for v in txt[4:].split(",")]
+                            except ValueError:
+                                pass
+                            continue
                         if txt.startswith("MAP;"):
                             tags = []
                             for item in txt[4:].split(";"):

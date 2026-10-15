@@ -6,7 +6,7 @@
 <style>
   :root { --bg:#0e1419; --panel:#17212b; --fg:#e3eaf1; --muted:#8fa0b2; --acc:#4fc3f7; --hot:#ff7043; --ok:#5fd39a; --bad:#ff8a80; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.5 "Malgun Gothic",system-ui,sans-serif; }
-  #wrap { display:grid; grid-template-columns: 1fr 380px; height:100%; }
+  #wrap { display:grid; grid-template-columns: 1fr 420px; height:100%; }
   #view { position:relative; min-width:0; display:grid; grid-template-rows:auto 1fr; min-height:0; }
   #threewrap { position:relative; min-height:0; }
   canvas#three { width:100%; height:100%; display:block; position:absolute; inset:0; }
@@ -30,7 +30,31 @@
   .elabel { fill:var(--muted); font:11px "Malgun Gothic",sans-serif; }
   @keyframes flow { to { stroke-dashoffset:-12; } }
   @media (prefers-reduced-motion: reduce) { .edge.on { animation:none; } }
-  aside { background:var(--panel); padding:16px; display:grid; gap:14px; align-content:start; overflow:auto; }
+  aside { background:#0f161d; padding:12px; display:grid; gap:10px; align-content:start; overflow:auto; }
+  .card { background:var(--panel); border:1px solid #243140; border-radius:8px; padding:10px 12px; display:grid; gap:6px; min-width:0; }
+  .card h3 { margin:0; font-size:13px; font-weight:600; color:var(--fg); display:flex; justify-content:space-between; gap:8px; }
+  .card h3 .unit { color:var(--muted); font-weight:400; font-size:11px; }
+  .head h1 { font-size:16px; margin:0; }
+  .pills { display:flex; gap:6px; flex-wrap:wrap; }
+  .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+  .grid4 div { background:#111a22; border-radius:6px; padding:6px; display:grid; }
+  .grid4 b { color:var(--muted); font-size:11px; font-weight:400; }
+  .grid4 span { font:600 18px/1.2 Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .grid4 i { color:var(--muted); font-size:10px; font-style:normal; }
+  .kv { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+  .kv span { color:var(--muted); font-size:12px; }
+  .kv b { font:600 15px Consolas,monospace; font-variant-numeric:tabular-nums; text-align:right; }
+  .kv.sub b { font-size:12px; font-weight:400; color:var(--muted); }
+  table.imu { width:100%; border-collapse:collapse; font:12px Consolas,monospace; font-variant-numeric:tabular-nums; }
+  table.imu th { color:var(--muted); font-weight:400; text-align:right; padding:1px 4px; }
+  table.imu td { text-align:right; padding:1px 4px; }
+  table.imu td:first-child { text-align:left; color:var(--muted); font-family:"Malgun Gothic",sans-serif; white-space:nowrap; }
+  table.imu td.u { color:var(--muted); font-size:10px; }
+  table.imu tr.sep th { padding-top:6px; }
+  canvas#imuplot { width:100%; height:auto; background:#0b1015; border-radius:6px; }
+  .legend { color:var(--muted); font-size:11px; }
+  .legend span { font-weight:600; margin-right:6px; }
+  .cx { color:#ff7043; } .cy { color:#5fd39a; } .cz { color:#4fc3f7; }
   h1 { font-size:17px; margin:0; }
   .pill { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; background:#333; }
   .pill.ok { background:#12301f; color:var(--ok); } .pill.bad { background:#3a1714; color:var(--bad); }
@@ -43,6 +67,7 @@
   .row { display:flex; gap:8px; flex-wrap:wrap; }
   .muted { color:var(--muted); font-size:12px; }
   .ctl { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  #follow { padding:7px 4px; font-size:13px; }
   .ctl button { padding:7px 4px; font-size:13px; }
   .ctl button.on { background:#12301f; border-color:#2f7a4f; color:var(--ok); }
   .ctl button.off { background:#3a1714; border-color:#7a2f2f; color:var(--bad); }
@@ -67,43 +92,79 @@
     <div id="threewrap"><canvas id="three"></canvas></div>
   </div>
   <aside>
-    <div><h1>VIO 위치 (폰 카메라 + IMU)</h1>
-      <span id="conn" class="pill">연결 중</span> <span id="trk" class="pill">-</span> <span id="src" class="pill">-</span> <span id="rec" class="pill" hidden>● 녹화 중</span></div>
-    <div class="ctl">
-      <button class="tg" data-c="scanner" data-i="4">스캐너 모드</button>
-      <button class="tg" data-c="rec" data-i="5">녹화</button>
-      <button data-c="reset">측정 리셋</button>
-      <button data-c="clear">경로 지우기</button>
-      <button data-c="savemap">지도 저장</button>
-    </div>
-    <div class="muted" id="cmdmsg">폰 조작: 버튼을 누르면 폰에 바로 적용됩니다. 초록 = 켜짐, 빨강 = 꺼짐.</div>
-    <table>
-      <tr><td class="k">X (오른쪽 +)</td><td class="v" id="x">–</td></tr>
-      <tr><td class="k">고도 (태그면 기준)</td><td class="v" id="y">–</td></tr>
-      <tr><td class="k">Z (뒤 +)</td><td class="v" id="z">–</td></tr>
-      <tr><td class="k">Yaw</td><td class="v" id="yaw">–</td></tr>
-      <tr><td class="k">이동 속도</td><td class="v" id="spd">–</td></tr>
-      <tr><td class="k">이동 방향 (vx, vy, vz)</td><td class="v" id="vvec" style="font-size:15px">–</td></tr>
-      <tr><td class="k">전면 VO 속도</td><td class="v" id="fspd" style="font-size:15px">–</td></tr>
-      <tr><td class="k">사용 중 (후면VIO·전면VO·ArUco)</td><td class="v" id="flags" style="font-size:15px">–</td></tr>
-      <tr><td class="k">태그 대비 오차 (지금 / RMSE / 최대)</td><td class="v" id="err" style="font-size:15px">–</td></tr>
-      <tr><td class="k">이동 거리 · RMSE/이동</td><td class="v" id="edist" style="font-size:15px">–</td></tr>
-      <tr><td class="k">보이는 태그</td><td class="v" id="tags">–</td></tr>
-      <tr><td class="k">갱신</td><td class="v" id="hz">–</td></tr>
-      <tr><td class="k">이동 거리</td><td class="v" id="dist">–</td></tr>
-    </table>
-    <div class="cams">
-      <figure><figcaption>후면 (바닥, ARCore·ArUco)</figcaption><div class="camwrap"><img id="imgB" src="/back.mjpg" alt="후면 카메라" style="transform:rotate(90deg)"></div></figure>
-      <figure><figcaption>전면 (천장, 전면 VO)</figcaption><div class="camwrap"><img id="imgF" src="/front.mjpg" alt="전면 카메라" style="transform:rotate(-90deg)"></div></figure>
-    </div>
-    <div class="muted">노란 화살표 = 이동 방향·속도 (1 m/s = 1 m), 보라 = 전면 카메라만으로 본 속도. 빨간 공 = 기수(폰 윗변).</div>
-    <div><div class="muted">위에서 본 경로 (격자 0.5 m)</div><canvas id="top" width="600" height="600"></canvas></div>
-    <div class="row">
-      <button id="origin">지금 위치를 원점으로</button>
-      <button id="clear">경로 지우기</button>
-      <button id="follow">카메라 따라가기: 켬</button>
-    </div>
-    <div class="muted">단위 m. 원점 = 바닥 태그 0번 중심 (태그를 한 번이라도 보면). 태그를 보기 전에는 추적을 시작한 곳. 출처: ARUCO+VIO = 태그로 보정 중, VIO = 태그 안 보임(VIO로 이어감).</div>
+    <header class="card head">
+      <h1>VIO 위치</h1>
+      <div class="pills"><span id="conn" class="pill">연결 중</span><span id="src" class="pill">-</span><span id="trk" class="pill">-</span><span id="rec" class="pill bad" hidden>● 녹화 중</span></div>
+      <div class="muted" id="srcdesc">-</div>
+    </header>
+
+    <section class="card">
+      <h3>위치 <span class="unit">m · 원점 = 태그 0번</span></h3>
+      <div class="grid4">
+        <div><b>X</b><span id="x">–</span><i>오른쪽 +</i></div>
+        <div><b>고도</b><span id="y">–</span><i>태그면 기준</i></div>
+        <div><b>Z</b><span id="z">–</span><i>앞 = −</i></div>
+        <div><b>기수</b><span id="yaw">–</span><i>0° = 앞</i></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>속도 <span class="unit">m/s</span></h3>
+      <div class="kv"><span>최종 (노란 화살표)</span><b id="spd">–</b></div>
+      <div class="kv sub"><span>vx · vy · vz</span><b id="vvec">–</b></div>
+      <div class="kv"><span>전면 VO (보라 화살표)</span><b id="fspd">–</b></div>
+      <div class="kv sub"><span>특징점 · 스케일</span><b id="fsc">–</b></div>
+    </section>
+
+    <section class="card">
+      <h3>IMU 원본 <span class="unit">폰 축: x 오른쪽 · y 윗변 · z 화면 밖</span></h3>
+      <table class="imu">
+        <tr><th></th><th>x</th><th>y</th><th>z</th><th></th></tr>
+        <tr><td>가속도 (중력 포함)</td><td id="a0">–</td><td id="a1">–</td><td id="a2">–</td><td class="u">m/s²</td></tr>
+        <tr><td>가속도 (중력 뺌)</td><td id="l0">–</td><td id="l1">–</td><td id="l2">–</td><td class="u">m/s²</td></tr>
+        <tr><td>자이로</td><td id="g0">–</td><td id="g1">–</td><td id="g2">–</td><td class="u">rad/s</td></tr>
+        <tr class="sep"><th></th><th>X</th><th>고도</th><th>Z</th><th></th></tr>
+        <tr><td>가속도 바닥 기준</td><td id="w0">–</td><td id="w1">–</td><td id="w2">–</td><td class="u">m/s²</td></tr>
+        <tr><td>IMU 적분 속도</td><td id="iv0">–</td><td id="iv1">–</td><td id="iv2">–</td><td class="u">m/s</td></tr>
+      </table>
+      <canvas id="imuplot" width="700" height="220"></canvas>
+      <div class="legend"><span class="cx">X</span><span class="cy">고도</span><span class="cz">Z</span> 바닥 기준 가속도, 최근 6초. 가만히 있어도 0이 아니면 그만큼 IMU 적분이 틀어집니다.</div>
+    </section>
+
+    <section class="card">
+      <h3>오차 측정 <span class="unit">ArUco 보정을 끄면 태그 = 정답</span></h3>
+      <div class="kv"><span>지금 · RMSE · 최대</span><b id="err">–</b></div>
+      <div class="kv"><span>이동 거리 · RMSE/이동</span><b id="edist">–</b></div>
+      <div class="kv sub"><span>보이는 태그 (재투영)</span><b id="tags">–</b></div>
+      <div class="kv sub"><span>갱신</span><b id="hz">–</b></div>
+    </section>
+
+    <section class="card">
+      <h3>조작</h3>
+      <div class="ctl">
+        <button class="tg" data-c="scanner" data-i="4">스캐너 모드</button>
+        <button class="tg" data-c="rec" data-i="5">녹화</button>
+        <button data-c="reset">측정 리셋</button>
+        <button data-c="clear">경로 지우기</button>
+        <button data-c="savemap">지도 저장</button>
+        <button id="follow">시점 따라가기: 켬</button>
+      </div>
+      <div class="muted" id="cmdmsg">센서 켜고 끄기는 왼쪽 흐름도의 상자를 누르세요.</div>
+    </section>
+
+    <section class="card">
+      <h3>카메라</h3>
+      <div class="cams">
+        <figure><figcaption>후면 (바닥)</figcaption><div class="camwrap"><img id="imgB" src="/back.mjpg" alt="후면 카메라" style="transform:rotate(90deg)"></div></figure>
+        <figure><figcaption>전면 (천장)</figcaption><div class="camwrap"><img id="imgF" src="/front.mjpg" alt="전면 카메라" style="transform:rotate(-90deg)"></div></figure>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>위에서 본 경로 <span class="unit">격자 0.5 m</span></h3>
+      <canvas id="top" width="600" height="600"></canvas>
+      <div class="muted">3D: 빨간 공 = 기수(폰 윗변), 노란 화살표 = 이동 방향, 보라 = 전면 VO 속도.</div>
+    </section>
   </aside>
 </div>
 <script src="/three.min.js"></script>
@@ -283,23 +344,35 @@ function addRow(r) {
 
 let times = [];
 const es = new EventSource('/stream');
+const SRC_DESC = {
+  'ARUCO+VIO': 'VIO 위치를 태그로 바로잡는 중', 'VIO': '태그 안 보임 → ARCore VIO로 이어감', 'ARUCO': '태그만으로 위치',
+  'VIO_LOCAL': '태그를 아직 못 봄 (시작점 기준)', 'FRONT_VO': '전면 카메라(천장)로 수평 이동', 'IMU_ONLY': 'IMU 적분만으로 위치 (빨리 틀어짐)',
+  'ATT_ONLY': '자세만 갱신, 위치 고정', 'LOST': '위치 없음'};
+const imuHist = [];
+let lastImu = null;
+function fmt(v, d) { return (v >= 0 ? '+' : '') + v.toFixed(d); }
 es.onmessage = ev => {
   const m = JSON.parse(ev.data);
-  $('conn').textContent = m.st.connected ? '폰 연결됨' : '연결 안 됨 ' + (m.st.err || '');
+  $('conn').textContent = m.st.connected ? '폰 연결됨' : '연결 안 됨';
   $('conn').className = 'pill ' + (m.st.connected ? 'ok' : 'bad');
   if (m.st.map) drawMap(m.st.map);
+  if (m.st.imu && m.st.imu !== lastImu) {
+    lastImu = m.st.imu;
+    const u = m.st.imu;
+    ['a0', 'a1', 'a2', 'g0', 'g1', 'g2', 'l0', 'l1', 'l2', 'w0', 'w1', 'w2', 'iv0', 'iv1', 'iv2'].forEach((id, k) => $(id).textContent = fmt(u[k], 2));
+    imuHist.push([performance.now(), u[9], u[10], u[11]]);
+  }
   if (!m.rows.length) return;
   const now = performance.now();
   for (const r of m.rows) { addRow(r); times.push(now); }
   times = times.filter(t => now - t < 1000);
   const r = m.rows[m.rows.length - 1];
-  $('trk').textContent = r.st; $('trk').className = 'pill ' + (r.st === 'TRACKING' ? 'ok' : 'bad');
-  if (last) {
-    $('x').textContent = last[0].toFixed(3); $('y').textContent = last[1].toFixed(3); $('z').textContent = last[2].toFixed(3);
-  }
+  $('trk').textContent = 'ARCore ' + r.st; $('trk').className = 'pill ' + (r.st === 'TRACKING' ? 'ok' : 'bad');
+  $('src').textContent = r.src; $('src').className = 'pill ' + (r.src.startsWith('ARUCO') || r.src === 'VIO' ? 'ok' : 'bad');
+  $('srcdesc').textContent = SRC_DESC[r.src] || '';
+  if (last) { $('x').textContent = last[0].toFixed(3); $('y').textContent = last[1].toFixed(3); $('z').textContent = last[2].toFixed(3); }
   $('yaw').textContent = r.yaw.toFixed(1) + '°';
-  $('src').textContent = r.src; $('src').className = 'pill ' + (r.src.startsWith('ARUCO') ? 'ok' : (r.src === 'VIO' ? '' : 'bad'));
-  $('tags').textContent = r.tags + (r.tags ? '  (' + r.rep.toFixed(2) + ' px)' : '');
+  $('tags').textContent = r.tags ? r.tags + '개 (' + r.rep.toFixed(2) + ' px)' : '0';
   $('rec').hidden = !r.rec;
   const fl = r.flags || 'VFABsri';
   lastFlags = fl;
@@ -309,26 +382,41 @@ es.onmessage = ev => {
     const on = ch !== '' && ch === ch.toUpperCase();
     b.classList.toggle('on', on); b.classList.toggle('off', !on);
   });
-  $('flags').textContent = (fl[0] === 'V' ? '켬' : '끔') + ' · ' + (fl[1] === 'F' ? '켬' : '끔') + ' · ' + (fl[2] === 'A' ? '켬' : '끔');
   const cm = v => v >= 0 ? (v * 100).toFixed(1) : '-';
-  $('err').textContent = fl[2] === 'A' ? 'ArUco 보정 끄면 측정' : cm(r.err) + ' / ' + cm(r.rmse) + ' / ' + cm(r.emax) + ' cm';
+  $('err').textContent = fl[2] === 'A' ? 'ArUco 보정 켜짐 (측정 안 함)' : cm(r.err) + ' · ' + cm(r.rmse) + ' · ' + cm(r.emax) + ' cm';
   $('edist').textContent = (r.dist || 0).toFixed(2) + ' m · ' + (r.rmse > 0 && r.dist > 0.05 ? (r.rmse / r.dist * 100).toFixed(1) + ' %' : '-');
-  const sp = Math.hypot(r.v[0], r.v[1], r.v[2]);
-  $('spd').textContent = sp.toFixed(2) + ' m/s';
-  $('vvec').textContent = r.v.map(a => (a >= 0 ? '+' : '') + a.toFixed(2)).join(', ');
-  $('fspd').textContent = Math.hypot(r.fv[0], r.fv[2]).toFixed(2) + ' m/s · 특징점 ' + r.ff + ' · ' + (r.sc * 1000).toFixed(2) + ' mm/px';
+  $('spd').textContent = Math.hypot(r.v[0], r.v[1], r.v[2]).toFixed(2);
+  $('vvec').textContent = r.v.map(a => fmt(a, 2)).join(' · ');
+  $('fspd').textContent = Math.hypot(r.fv[0], r.fv[2]).toFixed(2);
+  $('fsc').textContent = r.ff + '개 · ' + (r.sc * 1000).toFixed(2) + ' mm/px' + (r.smode === 'L' ? ' (학습)' : ' (가정)');
   $('hz').textContent = times.length + ' Hz';
-  $('dist').textContent = dist.toFixed(2) + ' m';
   pathGeo.attributes.position.needsUpdate = true; pathGeo.setDrawRange(0, np);
 };
+const ictx = $('imuplot').getContext('2d');
+function drawImu() {
+  const W = 700, H = 220, now = performance.now(), span = 6000;
+  while (imuHist.length && now - imuHist[0][0] > span) imuHist.shift();
+  ictx.clearRect(0, 0, W, H);
+  let lim = 1; for (const h of imuHist) lim = Math.max(lim, Math.abs(h[1]), Math.abs(h[2]), Math.abs(h[3]));
+  lim = Math.ceil(lim);
+  const y = v => H / 2 - v / lim * (H / 2 - 14);
+  ictx.strokeStyle = '#26323e'; ictx.lineWidth = 1;
+  for (const g of [-lim, 0, lim]) { ictx.beginPath(); ictx.moveTo(40, y(g)); ictx.lineTo(W, y(g)); ictx.stroke(); }
+  ictx.fillStyle = '#8fa0b2'; ictx.font = '18px Consolas,monospace';
+  ictx.fillText('+' + lim, 2, y(lim) + 6); ictx.fillText('0', 2, y(0) + 6); ictx.fillText('-' + lim, 2, y(-lim) + 6);
+  const cols = ['#ff7043', '#5fd39a', '#4fc3f7'];
+  for (let k = 0; k < 3; k++) {
+    ictx.strokeStyle = cols[k]; ictx.lineWidth = 2; ictx.beginPath();
+    imuHist.forEach((h, i) => { const x = 40 + (1 - (now - h[0]) / span) * (W - 40); i ? ictx.lineTo(x, y(h[k + 1])) : ictx.moveTo(x, y(h[k + 1])); });
+    ictx.stroke();
+  }
+}
 es.onerror = () => { $('conn').textContent = '브리지 연결 끊김'; $('conn').className = 'pill bad'; };
 
-$('origin').onclick = () => { if (last && origin) { origin = [origin[0] + last[0], origin[1] + last[1], origin[2] + last[2]]; } np = 0; pts.length = 0; dist = 0; last = null; pathGeo.setDrawRange(0, 0); };
-$('clear').onclick = () => { np = 0; pts.length = 0; dist = 0; pathGeo.setDrawRange(0, 0); };
-$('follow').onclick = () => { follow = !follow; $('follow').textContent = '카메라 따라가기: ' + (follow ? '켬' : '끔'); };
+$('follow').onclick = () => { follow = !follow; $('follow').textContent = '시점 따라가기: ' + (follow ? '켬' : '끔'); };
 
-let lastFlags = 'VFABsr';
-document.querySelectorAll('.ctl button').forEach(b => b.onclick = async () => {
+let lastFlags = 'VFABsri';
+document.querySelectorAll('.ctl button[data-c]').forEach(b => b.onclick = async () => {
   const c = b.dataset.c;
   let v = '';
   if (b.classList.contains('tg')) { const ch = lastFlags[+b.dataset.i] || ''; v = (ch && ch === ch.toUpperCase()) ? '0' : '1'; }
@@ -360,6 +448,7 @@ function loop() {
   cam.lookAt(target);
   renderer.render(scene, cam);
   drawTop();
+  drawImu();
   requestAnimationFrame(loop);
 }
 loop();

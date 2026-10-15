@@ -111,6 +111,9 @@ public class FrontCam implements SensorEventListener {
         if (grv != null) sm.registerListener(this, grv, SensorManager.SENSOR_DELAY_FASTEST, handler);
         Sensor lin = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
         if (lin != null) sm.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, handler);
+        Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), gyr = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME, handler);
+        if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_GAME, handler);
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             String id = null;
@@ -209,8 +212,15 @@ public class FrontCam implements SensorEventListener {
         return r;
     }
 
+    // latest raw values for the PC viewer (device axes: x right, y up/top edge, z out of the screen)
+    public final float[] rawAcc = new float[3], rawGyro = new float[3], rawLin = new float[3];
+
     @Override public void onSensorChanged(SensorEvent e) {
-        if (e.sensor.getType() == Sensor.TYPE_LINEAR_ACCELERATION) {
+        int type = e.sensor.getType();
+        if (type == Sensor.TYPE_ACCELEROMETER) { System.arraycopy(e.values, 0, rawAcc, 0, 3); return; }
+        if (type == Sensor.TYPE_GYROSCOPE) { System.arraycopy(e.values, 0, rawGyro, 0, 3); return; }
+        if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
+            System.arraycopy(e.values, 0, rawLin, 0, 3);
             synchronized (this) {
                 float dt = lastAccT > 0 ? (e.timestamp - lastAccT) * 1e-9f : 0;
                 lastAccT = e.timestamp;
