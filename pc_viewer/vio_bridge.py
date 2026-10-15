@@ -96,7 +96,12 @@ def reader():
                                               "v": [float(v) for v in p[14:17]] if len(p) > 16 else [0, 0, 0],
                                               "fv": [float(v) for v in p[17:20]] if len(p) > 19 else [0, 0, 0],
                                               "ff": int(p[20]) if len(p) > 20 else 0,
-                                              "sc": float(p[21]) if len(p) > 21 else 0.0}))
+                                              "sc": float(p[21]) if len(p) > 21 else 0.0,
+                                              "err": float(p[22]) if len(p) > 26 else -1.0,
+                                              "rmse": float(p[23]) if len(p) > 26 else -1.0,
+                                              "emax": float(p[24]) if len(p) > 26 else -1.0,
+                                              "dist": float(p[25]) if len(p) > 26 else 0.0,
+                                              "flags": p[26] if len(p) > 26 else "VFA"}))
                         state["lines"] += 1
         except Exception as e:  # noqa: BLE001
             state.update(connected=False, err=str(e))

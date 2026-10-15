@@ -92,6 +92,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private String mapMsg = "";
     private long lastMapSend, lastArAccept;
     private File mapFile;
+    // source toggles for comparing VO performance; ArUco (when not used for correction) is the reference
+    private volatile boolean useVio = true, useFront = true, useAruco = true;
+    private volatile boolean resetEval = true;
+    private double errNow = -1, errSq, errMax, dist;
+    private int errN;
+    private float[] distPrev;
 
     // VIO-only fallback origin (used until the first ArUco fix)
     private volatile float[] origin = null;
@@ -161,6 +167,21 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         row.addView(modeBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(saveBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         col.addView(row);
+        LinearLayout row2 = new LinearLayout(this);
+        Button vioBtn = new Button(this), frontBtn = new Button(this), arBtn = new Button(this), evalBtn = new Button(this);
+        vioBtn.setText("후면 VIO 켬");
+        frontBtn.setText("전면 VO 켬");
+        arBtn.setText("ArUco 보정 켬");
+        evalBtn.setText("측정 리셋");
+        vioBtn.setOnClickListener(v -> { useVio = !useVio; vioBtn.setText(useVio ? "후면 VIO 켬" : "후면 VIO 끔"); resetEval = true; });
+        frontBtn.setOnClickListener(v -> { useFront = !useFront; frontBtn.setText(useFront ? "전면 VO 켬" : "전면 VO 끔"); resetEval = true; });
+        arBtn.setOnClickListener(v -> { useAruco = !useAruco; arBtn.setText(useAruco ? "ArUco 보정 켬" : "ArUco 보정 끔"); resetEval = true; });
+        evalBtn.setOnClickListener(v -> resetEval = true);
+        for (Button bt : new Button[]{vioBtn, frontBtn, arBtn, evalBtn}) {
+            bt.setTextSize(12);
+            row2.addView(bt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        col.addView(row2);
         root.addView(col);
         setContentView(root);
         server.start();
@@ -258,7 +279,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             File f = new File(getExternalFilesDir(null), "log_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".csv");
             log = new java.io.BufferedWriter(new java.io.FileWriter(f));
             log.write("ts_ns,vio_state,x,y,z,qx,qy,qz,qw,yaw_deg,src,tags,reproj_px,rec,vx,vy,vz,fvx,fvy,fvz,front_inliers,scale_m_per_px,"
-                    + "ar_ok,ar_x,ar_y,ar_z,ar_ids,innov_m,gate,cam_x,cam_y,cam_z" + "\n");
+                    + "ar_ok,ar_x,ar_y,ar_z,ar_ids,innov_m,gate,cam_x,cam_y,cam_z,err_m,rmse_m,flags" + "\n");
             logPath = f.getAbsolutePath();
         } catch (Exception e) { log = null; logPath = "로그 실패 " + e.getMessage(); }
     }
@@ -374,7 +395,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private void onPose(Frame f) {
         Camera cam = f.getCamera();
         TrackingState ts = cam.getTrackingState();
-        boolean vio = ts == TrackingState.TRACKING;
+        boolean vio = ts == TrackingState.TRACKING && useVio;
         long now = SystemClock.elapsedRealtime();
         frames++;
         if (now - fpsT0 >= 1000) { fps = frames * 1000f / (now - fpsT0); frames = 0; fpsT0 = now; }
@@ -399,9 +420,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
 
         Pose arPose = ar != null && ar.ok ? poseFromMatrix(ar.floorFromCamGl) : null;
-        Pose arRaw = arPose;
+        Pose arRaw = arPose != null && !ar.grazing ? arPose : null;   // reference for the evaluation
+        if (!useAruco) arPose = null;
         lastInnov = -1;
-        gateState = arPose == null ? "none" : "ok";
+        gateState = !useAruco ? "off" : (arPose == null ? "none" : "ok");
         if (arPose != null && vio && haveCorr) {
             float[] pr = yawPose(corrYaw, corrT).compose(camPose).getTranslation();
             float[] at = arPose.getTranslation();
@@ -454,7 +476,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         double vx = vpx[0] * cy + vpx[2] * sy, vz = -vpx[0] * sy + vpx[2] * cy;   // floor frame, pixels (horizontal)
         long tns = f.getTimestamp();
         float dt = prevTs > 0 ? (tns - prevTs) * 1e-9f : 0;
-        boolean frontOk = fd[3] > 0 && haveYawOff;
+        boolean frontOk = useFront && fd[3] > 0 && haveYawOff;
         if (vio && out != null && prevPos != null && dt > 0 && dt < 0.5) {
             float[] t = out.getTranslation();
             winDx += t[0] - prevPos[0]; winDz += t[2] - prevPos[2];
@@ -478,7 +500,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             frontVel[2] += a * ((float) (scale * vz / fdt) - frontVel[2]);
         }
         if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); }
-        else if (frontOk && scale > 0 && haveCorr) {
+        else if (frontOk && scale > 0 && (haveCorr || !useVio)) {
             drPos[0] += scale * vx; drPos[2] += scale * vz;
             out = new Pose(drPos.clone(), lastQ);
             src = "FRONT_VO";
@@ -504,6 +526,20 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             }
             prevPos = new float[]{x, yy, z};
         }
+        // ---- evaluation: estimate (without ArUco correction) vs raw ArUco pose ----
+        if (resetEval) { resetEval = false; errSq = errMax = dist = 0; errN = 0; errNow = -1; distPrev = null; }
+        if (out != null) {
+            if (distPrev != null) dist += Math.sqrt((x - distPrev[0]) * (x - distPrev[0]) + (yy - distPrev[1]) * (yy - distPrev[1]) + (z - distPrev[2]) * (z - distPrev[2]));
+            distPrev = new float[]{x, yy, z};
+        }
+        errNow = -1;
+        if (!useAruco && arRaw != null && out != null) {
+            float[] at = arRaw.getTranslation();
+            errNow = Math.sqrt((x - at[0]) * (x - at[0]) + (yy - at[1]) * (yy - at[1]) + (z - at[2]) * (z - at[2]));
+            errSq += errNow * errNow; errN++; errMax = Math.max(errMax, errNow);
+        }
+        double rmse = errN > 0 ? Math.sqrt(errSq / errN) : -1;
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a");
         prevTs = tns;
         if (arPose != null) lastArAccept = now;
         // scanner mode: add tags that are not in the map yet (only while the pose is tag-corrected recently)
@@ -522,18 +558,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (out == null) prevPos = null;
         int tags = ar != null ? ar.tags : 0;
         double rep = ar != null ? ar.reprojPx : 0;
-        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f\n",
+        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s\n",
                 tns, ts.name(), x, yy, z, q[0], q[1], q[2], q[3], yaw, src, tags, rep, recording ? 1 : 0,
-                vel[0], vel[1], vel[2], frontVel[0], frontVel[1], frontVel[2], front.features, scale));
+                vel[0], vel[1], vel[2], frontVel[0], frontVel[1], frontVel[2], front.features, scale,
+                errNow, rmse, errN > 0 ? errMax : -1, dist, flags));
         if (log != null) {
             try {
                 float[] at = arRaw != null ? arRaw.getTranslation() : new float[3];
                 float[] ct = camPose.getTranslation();
-                log.write(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.6f,%d,%.4f,%.4f,%.4f,%s,%.3f,%s,%.4f,%.4f,%.4f\n",
+                log.write(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.6f,%d,%.4f,%.4f,%.4f,%s,%.3f,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%s\n",
                         tns, ts.name(), x, yy, z, q[0], q[1], q[2], q[3], yaw, src, tags, rep, recording ? 1 : 0,
                         vel[0], vel[1], vel[2], frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
                         arRaw != null ? 1 : 0, at[0], at[1], at[2], ar != null && ar.ok ? ar.ids.replace(' ', ';') : "",
-                        lastInnov, gateState, ct[0], ct[1], ct[2]));
+                        lastInnov, gateState, ct[0], ct[1], ct[2], errNow, rmse, flags));
                 if (now - lastFlush > 1000) { log.flush(); lastFlush = now; }
             } catch (Exception ignored) { }
         }
@@ -541,10 +578,14 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (now - lastUi < 66) return;
         lastUi = now;
         final String txt = String.format(Locale.US,
-                "출처  %s   VIO %s%s\n전면 %s  특징점 %d  %.0f fps  스케일 %.2f mm/px\n태그  %d개 [%s]  재투영 %.2f px  게이트 %s\nX  %+7.3f m  (오른쪽 +)\n고도 %+6.3f m  (태그면 기준)\nZ  %+7.3f m  (뒤 +, 앞 = -)\n기수 %+6.1f° (폰 윗변, 0=앞)  화면 기울기 %.0f°   %.0f fps\n%s",
+                "출처  %s   VIO %s%s\n전면 %s  특징점 %d  %.0f fps  스케일 %.2f mm/px\n태그  %d개 [%s]  재투영 %.2f px  게이트 %s\nX  %+7.3f m  (오른쪽 +)\n고도 %+6.3f m  (태그면 기준)\nZ  %+7.3f m  (뒤 +, 앞 = -)\n기수 %+6.1f° (폰 윗변, 0=앞)  화면 기울기 %.0f°   %.0f fps\n평가 [%s] %s\n%s",
                 src, ts.name(), vio ? "" : " (" + cam.getTrackingFailureReason().name() + ")",
                 front.status, front.inliers, front.fps, scale * 1000,
                 tags, ar != null && ar.ok ? ar.ids : "-", rep, gateState, x, yy, z, yaw, tilt, fps,
+                flags, useAruco ? "ArUco 보정을 끄면 태그 대비 오차를 잽니다"
+                        : (errN > 0 ? String.format(Locale.US, "오차 %s  RMSE %.1f cm  최대 %.1f cm  (%d회)  이동 %.2f m  RMSE/이동 %.1f%%",
+                                errNow >= 0 ? String.format(Locale.US, "%.1f cm", errNow * 100) : "-", rmse * 100, errMax * 100, errN, dist,
+                                dist > 0.05 ? rmse / dist * 100 : 0) : "태그가 보일 때 오차를 잽니다  이동 " + String.format(Locale.US, "%.2f m", dist)),
                 (recording ? "● 녹화 중 " + recPath : (recPath.startsWith("녹화 실패") ? recPath : ""))
                         + "\n" + (scanner ? "[스캐너] " : "[드론] ") + mapMsg
                         + (scanner && !aruco.pendingString().isEmpty() ? "\n학습 중: " + aruco.pendingString() : ""));

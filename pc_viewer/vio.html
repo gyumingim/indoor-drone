@@ -42,6 +42,9 @@
       <tr><td class="k">이동 속도</td><td class="v" id="spd">–</td></tr>
       <tr><td class="k">이동 방향 (vx, vy, vz)</td><td class="v" id="vvec" style="font-size:15px">–</td></tr>
       <tr><td class="k">전면 VO 속도</td><td class="v" id="fspd" style="font-size:15px">–</td></tr>
+      <tr><td class="k">사용 중 (후면VIO·전면VO·ArUco)</td><td class="v" id="flags" style="font-size:15px">–</td></tr>
+      <tr><td class="k">태그 대비 오차 (지금 / RMSE / 최대)</td><td class="v" id="err" style="font-size:15px">–</td></tr>
+      <tr><td class="k">이동 거리 · RMSE/이동</td><td class="v" id="edist" style="font-size:15px">–</td></tr>
       <tr><td class="k">보이는 태그</td><td class="v" id="tags">–</td></tr>
       <tr><td class="k">갱신</td><td class="v" id="hz">–</td></tr>
       <tr><td class="k">이동 거리</td><td class="v" id="dist">–</td></tr>
@@ -161,6 +164,11 @@ es.onmessage = ev => {
   $('src').textContent = r.src; $('src').className = 'pill ' + (r.src.startsWith('ARUCO') ? 'ok' : (r.src === 'VIO' ? '' : 'bad'));
   $('tags').textContent = r.tags + (r.tags ? '  (' + r.rep.toFixed(2) + ' px)' : '');
   $('rec').hidden = !r.rec;
+  const fl = r.flags || 'VFA';
+  $('flags').textContent = (fl[0] === 'V' ? '켬' : '끔') + ' · ' + (fl[1] === 'F' ? '켬' : '끔') + ' · ' + (fl[2] === 'A' ? '켬' : '끔');
+  const cm = v => v >= 0 ? (v * 100).toFixed(1) : '-';
+  $('err').textContent = fl[2] === 'A' ? 'ArUco 보정 끄면 측정' : cm(r.err) + ' / ' + cm(r.rmse) + ' / ' + cm(r.emax) + ' cm';
+  $('edist').textContent = (r.dist || 0).toFixed(2) + ' m · ' + (r.rmse > 0 && r.dist > 0.05 ? (r.rmse / r.dist * 100).toFixed(1) + ' %' : '-');
   const sp = Math.hypot(r.v[0], r.v[1], r.v[2]);
   $('spd').textContent = sp.toFixed(2) + ' m/s';
   $('vvec').textContent = r.v.map(a => (a >= 0 ? '+' : '') + a.toFixed(2)).join(', ');
