@@ -96,7 +96,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private volatile boolean useVio = true, useFront = true, useAruco = true, useImu = false;
     private final float[] imuVel = new float[3];
     private final float[] rawVel = new float[3];
-    private final float[] pureVel = new float[3];   // IMU-only integration that always runs (display / comparison)   // unfiltered camera velocity (for the IMU hand-off)   // IMU-only dead reckoning velocity (floor frame)
+    private final float[] pureVel = new float[3];   // IMU-only integration that always runs (display / comparison)
+    private final float[] pureAcc = new float[3];   // mean corrected accel (floor axes) over the samples integrated since the last send   // unfiltered camera velocity (for the IMU hand-off)   // IMU-only dead reckoning velocity (floor frame)
     private volatile boolean resetEval = true;
     private double errNow = -1, errSq, errMax, dist;
     private int errN;
@@ -238,11 +239,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private void integratePure(float[][] q) {
         if (front.calibGen != seenCalibGenPure) { seenCalibGenPure = front.calibGen; pureVel[0] = pureVel[1] = pureVel[2] = 0; }
         double c = Math.cos(yawOff), sn = Math.sin(yawOff);
+        double sx = 0, sy = 0, sz = 0, st = 0;
         for (float[] a : q) {
-            if (a.length > 4 && a[4] > 0) { pureVel[0] = pureVel[1] = pureVel[2] = 0; continue; }
             double fx = a[0], fy = a[2], fz = -a[1];
-            pureVel[0] += (fx * c + fz * sn) * a[3]; pureVel[1] += fy * a[3]; pureVel[2] += (-fx * sn + fz * c) * a[3];
+            double ax = fx * c + fz * sn, az = -fx * sn + fz * c;
+            sx += ax * a[3]; sy += fy * a[3]; sz += az * a[3]; st += a[3];
+            if (a.length > 4 && a[4] > 0) { pureVel[0] = pureVel[1] = pureVel[2] = 0; continue; }
+            pureVel[0] += ax * a[3]; pureVel[1] += fy * a[3]; pureVel[2] += az * a[3];
         }
+        if (st > 0) { pureAcc[0] = (float) (sx / st); pureAcc[1] = (float) (sy / st); pureAcc[2] = (float) (sz / st); }
     }
 
     private boolean imuStep(float[][] q) {
@@ -272,7 +277,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, pureVel[0], pureVel[1], pureVel[2],
                 th[0], th[1], th[2], front.calibRemaining(), front.dband ? 1 : 0,
                 front.bias[0], front.bias[1], front.bias[2], front.useBias ? 1 : 0, front.calibPhase,
-                front.corrLin[0], front.corrLin[1], front.corrLin[2], front.zupt ? 1 : 0, front.ownGravity ? 1 : 0,
+                pureAcc[0], pureAcc[1], pureAcc[2], front.zupt ? 1 : 0, front.ownGravity ? 1 : 0,
                 front.lastAccTs > 0 ? (SystemClock.elapsedRealtimeNanos() - front.lastAccTs) * 1e-6 : -1));
     }
 
