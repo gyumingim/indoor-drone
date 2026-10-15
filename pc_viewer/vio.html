@@ -231,7 +231,7 @@ function setNode(id, state, sub, sub2) {
   const g = nodeEls[id], n = NODES[id];
   g.classList.remove('on', 'off', 'bad'); if (state) g.classList.add(state);
   n.sub.textContent = sub || ''; n.sub2.textContent = sub2 || '';
-  if (n.key) n.key.textContent = isOn(n.fi) ? '켬 ●' : '끔 ○';
+  if (n.key) n.key.textContent = isOn(n.fi) ? (n.waiting ? '켬 (대기)' : '켬 ●') : '끔 ○';
 }
 function renderFlow(r) {
   const fl = r.flags || 'VFABsr';
@@ -239,6 +239,7 @@ function renderFlow(r) {
   const src = r.src || '';
   const vioTrk = back && r.st === 'TRACKING';
   const fOk = (r.ffps || 0) > 1;
+  NODES.vio.waiting = !back; NODES.aruco.waiting = !back;
   setNode('camB', back ? 'on' : 'off', back ? `ARCore ${(r.afps || 0).toFixed(0)} fps · 640×480` : '꺼짐 (ARCore 정지)', back ? 'VIO·ArUco·녹화에 사용' : 'VIO·ArUco 안 됨');
   setNode('imu', 'on', '가속도·자이로 500 Hz', '회전벡터 → 기울기 보정');
   setNode('camF', fOk ? 'on' : 'bad', fOk ? `${r.ffps.toFixed(0)} fps · 특징점 ${r.ff}` : '안 들어옴', (r.fstat || '').replace(/_/g, ' '));
@@ -250,7 +251,7 @@ function renderFlow(r) {
     useF ? `스케일 ${(r.sc * 1000).toFixed(2)} mm/px (${r.smode === 'L' ? '학습됨' : '천장 2 m 가정'})` : '사용 안 함',
     '천장 흐름 → 수평 이동');
   setNode('fuse', src === 'LOST' ? 'bad' : 'on', '출처: ' + src, src === 'ARUCO+VIO' ? 'VIO에 태그 보정' : src === 'VIO' ? '태그 안 보임 → VIO로 이어감'
-    : src === 'FRONT_VO' ? '전면 VO로 수평 이동' : src === 'ATT_ONLY' ? '자세만 (위치 고정)' : src === 'ARUCO' ? '태그만' : src === 'VIO_LOCAL' ? '태그 본 적 없음' : '');
+    : src === 'FRONT_VO' ? '전면 VO로 수평 이동' : src === 'ATT_ONLY' ? (!useF ? '전면 VO 꺼짐 → 위치 고정 (IMU만으론 위치 못 냄)' : !fOk ? '전면 카메라 영상 없음 → 위치 고정' : '전면 VO 대기 → 위치 고정') : src === 'ARUCO' ? '태그만' : src === 'VIO_LOCAL' ? '태그 본 적 없음' : '');
   setNode('out', 'on', `X ${r.p[0].toFixed(2)}  Y ${r.p[1].toFixed(2)}  Z ${r.p[2].toFixed(2)} m`, `속도 ${Math.hypot(r.v[0], r.v[1], r.v[2]).toFixed(2)} m/s`);
   const act = {
     'camB>vio': back && useV, 'imu>vio': back && useV, 'camB>aruco': back,
