@@ -236,7 +236,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private int seenCalibGen, seenCalibGenPure;
 
     /** Always-on pure IMU integration of the same corrected samples (never overwritten by the camera). */
-    private void integratePure(float[][] q) {
+    private void integratePure(float[][] q, boolean movePos) {
         if (front.calibGen != seenCalibGenPure) { seenCalibGenPure = front.calibGen; pureVel[0] = pureVel[1] = pureVel[2] = 0; }
         double c = Math.cos(yawOff), sn = Math.sin(yawOff);
         double sx = 0, sy = 0, sz = 0, st = 0;
@@ -246,6 +246,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             sx += ax * a[3]; sy += fy * a[3]; sz += az * a[3]; st += a[3];
             if (a.length > 4 && a[4] > 0) { pureVel[0] = pureVel[1] = pureVel[2] = 0; continue; }
             pureVel[0] += ax * a[3]; pureVel[1] += fy * a[3]; pureVel[2] += az * a[3];
+            if (movePos) { drPos[0] += pureVel[0] * a[3]; drPos[1] += pureVel[1] * a[3]; drPos[2] += pureVel[2] * a[3]; }
         }
         if (st > 0) { pureAcc[0] = (float) (sx / st); pureAcc[1] = (float) (sy / st); pureAcc[2] = (float) (sz / st); }
     }
@@ -471,13 +472,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
         boolean fOk = useFront && fd[3] > 0 && haveYawOff && scale > 0 && Math.hypot(scale * vx, scale * vz) < 0.5;   // > 0.5 m in one frame = bad
         float[][] imuQ = front.drainImu();
-        integratePure(imuQ);
+        boolean imuPos = !fOk && useImu && haveYawOff;           // IMU position = integral of the IMU velocity (= integral of corrected accel)
+        integratePure(imuQ, imuPos);
         if (fOk) {
             drPos[0] += scale * vx;
             drPos[2] += scale * vz;
             src = "FRONT_VO";
-            System.arraycopy(frontVel, 0, imuVel, 0, 3);
-        } else if (useImu && haveYawOff && imuStep(imuQ)) {
+        } else if (imuPos && imuQ.length > 0) {
             src = "IMU_ONLY";
         }
         if (fOk && fd[4] > 0) {
@@ -496,7 +497,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r" + (useImu ? "I" : "i");
         server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s,%.1f,%.1f,%s,%s,%s\n",
                 tns, "BACK_OFF", x, yy, z, q[0], q[1], q[2], q[3], yaw, src, 0, 0.0, 0,
-                frontVel[0], frontVel[1], frontVel[2], frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
+                ("IMU_ONLY".equals(src) ? pureVel : frontVel)[0], ("IMU_ONLY".equals(src) ? pureVel : frontVel)[1], ("IMU_ONLY".equals(src) ? pureVel : frontVel)[2],
+                frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
                 -1.0, -1.0, -1.0, dist, flags, front.fps, 0.0f, "off", scaleMode(), front.status.replace(',', ' ').replace(' ', '_')));
         if (now - lastMapSend > 2000) { lastMapSend = now; server.send("MAP;" + aruco.mapString() + "\n"); }
         sendImu();
@@ -675,14 +677,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             frontVel[2] += a * ((float) (scale * vz / fdt) - frontVel[2]);
         }
         float[][] imuQ = front.drainImu();
-        integratePure(imuQ);
-        if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); for (int k = 0; k < 3; k++) imuVel[k] = 0.5f * imuVel[k] + 0.5f * rawVel[k]; }   // follow the camera, little lag
-        else if (frontOk && scale > 0 && (haveCorr || !useVio)) {
+        boolean frontPos = out == null && frontOk && scale > 0 && (haveCorr || !useVio);
+        boolean imuPos = out == null && !frontPos && useImu && haveYawOff;
+        integratePure(imuQ, imuPos);
+        if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); }
+        else if (frontPos) {
             drPos[0] += scale * vx; drPos[2] += scale * vz;
             out = new Pose(drPos.clone(), lastQ);
             src = "FRONT_VO";
-            System.arraycopy(frontVel, 0, imuVel, 0, 3);
-        } else if (useImu && haveYawOff && imuStep(imuQ)) {
+        } else if (imuPos && imuQ.length > 0) {
             out = new Pose(drPos.clone(), lastQ);
             src = "IMU_ONLY";
         }
@@ -702,7 +705,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             if (prevPos != null && dt > 0 && dt < 0.5 && !"IMU_ONLY".equals(src) && !"FRONT_VO".equals(src)) {
                 rawVel[0] = (x - prevPos[0]) / dt; rawVel[1] = (yy - prevPos[1]) / dt; rawVel[2] = (z - prevPos[2]) / dt;
             }
-            if (prevPos != null && dt > 0 && dt < 0.5) {
+            if ("IMU_ONLY".equals(src)) System.arraycopy(pureVel, 0, vel, 0, 3);   // IMU mode: show the IMU velocity itself
+            else if (prevPos != null && dt > 0 && dt < 0.5) {
                 float a = 0.3f;
                 vel[0] += a * ((x - prevPos[0]) / dt - vel[0]);
                 vel[1] += a * ((yy - prevPos[1]) / dt - vel[1]);
