@@ -358,7 +358,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         Session s = session;
         if (s == null) return;
         synchronized (sessLock) {
-        if (!backOn) { frontOnlyStep(); return; }
+        if (!backOn) {
+            try { frontOnlyStep(); }
+            catch (Exception e) { final String msg = e.toString(); runOnUiThread(() -> info.setText("후면 끔 처리 오류: " + msg)); }
+            return;
+        }
         try {
             s.setCameraTextureName(camTex);
             syncRec(s);
