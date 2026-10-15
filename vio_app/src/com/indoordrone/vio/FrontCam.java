@@ -216,13 +216,19 @@ public class FrontCam implements SensorEventListener {
     public final float[] rawAcc = new float[3], rawGyro = new float[3], rawLin = new float[3];
 
     // stillness calibration: hold the phone still for N s, the largest |accel| seen per axis becomes the deadband
-    public final float[] thresh = new float[3];
-    private final float[] calibMax = new float[3];
+    // and the velocity integrated while still, divided by the time (= mean acceleration), becomes a bias that is subtracted
+    public final float[] thresh = new float[3], bias = new float[3];
+    private final float[] calibMax = new float[3], calibMin = new float[3];
+    private final double[] calibVel = new double[3];
+    private double calibT;
+    private long calibPrevT;
     private volatile long calibEnd;
-    public volatile boolean dband = true;
+    public volatile boolean dband = true, useBias = true;
 
     public synchronized void startCalib(double seconds) {
-        calibMax[0] = calibMax[1] = calibMax[2] = 0;
+        for (int k = 0; k < 3; k++) { calibMax[k] = -1e9f; calibMin[k] = 1e9f; calibVel[k] = 0; }
+        calibT = 0;
+        calibPrevT = 0;
         calibEnd = android.os.SystemClock.elapsedRealtimeNanos() + (long) (seconds * 1e9);
     }
 
@@ -239,13 +245,28 @@ public class FrontCam implements SensorEventListener {
             System.arraycopy(e.values, 0, rawLin, 0, 3);
             synchronized (this) {
                 if (calibEnd > 0) {
-                    if (e.timestamp < calibEnd) for (int k = 0; k < 3; k++) calibMax[k] = Math.max(calibMax[k], Math.abs(e.values[k]));
-                    else { System.arraycopy(calibMax, 0, thresh, 0, 3); calibEnd = 0; }
+                    if (e.timestamp < calibEnd) {
+                        float cdt = calibPrevT > 0 ? (e.timestamp - calibPrevT) * 1e-9f : 0;
+                        calibPrevT = e.timestamp;
+                        for (int k = 0; k < 3; k++) {
+                            calibMax[k] = Math.max(calibMax[k], e.values[k]);
+                            calibMin[k] = Math.min(calibMin[k], e.values[k]);
+                            calibVel[k] += e.values[k] * cdt;          // velocity that piles up while nothing moves
+                        }
+                        calibT += cdt;
+                    } else {
+                        for (int k = 0; k < 3; k++) {
+                            bias[k] = calibT > 0 ? (float) (calibVel[k] / calibT) : 0;   // m/s per s = mean accel
+                            thresh[k] = Math.max(calibMax[k] - bias[k], bias[k] - calibMin[k]);   // spread around the bias
+                        }
+                        calibEnd = 0;
+                    }
                 }
                 float dt = lastAccT > 0 ? (e.timestamp - lastAccT) * 1e-9f : 0;
                 lastAccT = e.timestamp;
                 if (!haveRot || dt <= 0 || dt > 0.1f) return;
                 float ax = e.values[0], ay = e.values[1], az = e.values[2];
+                if (useBias) { ax -= bias[0]; ay -= bias[1]; az -= bias[2]; }
                 if (dband) {                                   // below the stillness maximum = noise -> 0
                     if (Math.abs(ax) <= thresh[0]) ax = 0;
                     if (Math.abs(ay) <= thresh[1]) ay = 0;
