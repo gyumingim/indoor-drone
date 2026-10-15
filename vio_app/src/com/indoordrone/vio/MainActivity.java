@@ -149,41 +149,22 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         col.addView(info);
         trail = new TrailView(this);
         col.addView(trail, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        LinearLayout row = new LinearLayout(this);
-        Button reset = new Button(this);
-        reset.setText("경로 지우기");
-        reset.setOnClickListener(v -> { resetOrigin = true; trail.clear(); });
-        Button modeBtn = new Button(this);
-        modeBtn.setText("모드: 드론");
-        modeBtn.setOnClickListener(v -> { scanner = !scanner; modeBtn.setText(scanner ? "모드: 스캐너" : "모드: 드론"); });
-        Button saveBtn = new Button(this);
-        saveBtn.setText("지도 저장");
-        saveBtn.setOnClickListener(v -> saveMapReq = true);
-        recBtn = new Button(this);
-        recBtn.setText("녹화 시작");
-        recBtn.setOnClickListener(v -> wantRec = !wantRec);
-        row.addView(reset, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(recBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(modeBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(saveBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout row = new LinearLayout(this), row2 = new LinearLayout(this);
+        bClear = btn(row, v -> command("clear", ""));
+        recBtn = btn(row, v -> command("rec", wantRec ? "0" : "1"));
+        bMode = btn(row, v -> command("scanner", scanner ? "0" : "1"));
+        bSave = btn(row, v -> command("savemap", ""));
+        bBack = btn(row2, v -> command("back", backOn ? "0" : "1"));
+        bVio = btn(row2, v -> command("vio", useVio ? "0" : "1"));
+        bFront = btn(row2, v -> command("front", useFront ? "0" : "1"));
+        bAr = btn(row2, v -> command("aruco", useAruco ? "0" : "1"));
+        bEval = btn(row2, v -> command("reset", ""));
         col.addView(row);
-        LinearLayout row2 = new LinearLayout(this);
-        Button vioBtn = new Button(this), frontBtn = new Button(this), arBtn = new Button(this), evalBtn = new Button(this);
-        vioBtn.setText("후면 VIO 켬");
-        frontBtn.setText("전면 VO 켬");
-        arBtn.setText("ArUco 보정 켬");
-        evalBtn.setText("측정 리셋");
-        vioBtn.setOnClickListener(v -> { useVio = !useVio; vioBtn.setText(useVio ? "후면 VIO 켬" : "후면 VIO 끔"); resetEval = true; });
-        frontBtn.setOnClickListener(v -> { useFront = !useFront; frontBtn.setText(useFront ? "전면 VO 켬" : "전면 VO 끔"); resetEval = true; });
-        arBtn.setOnClickListener(v -> { useAruco = !useAruco; arBtn.setText(useAruco ? "ArUco 보정 켬" : "ArUco 보정 끔"); resetEval = true; });
-        evalBtn.setOnClickListener(v -> resetEval = true);
-        for (Button bt : new Button[]{vioBtn, frontBtn, arBtn, evalBtn}) {
-            bt.setTextSize(12);
-            row2.addView(bt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        }
         col.addView(row2);
+        refreshButtons();
         root.addView(col);
         setContentView(root);
+        server.setListener(this::command);
         server.start();
         frameServer.start();
         front = new FrontCam(this, frameServer);
@@ -247,6 +228,65 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         else info.setText("카메라 권한이 필요합니다");
     }
 
+    // ---------------- controls (phone buttons and PC commands share this) ----------------
+    private Button bClear, bMode, bSave, bBack, bVio, bFront, bAr, bEval;
+    private volatile boolean backOn = true;
+    private final Object sessLock = new Object();
+
+    private Button btn(LinearLayout row, android.view.View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setTextSize(11);
+        b.setOnClickListener(l);
+        row.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return b;
+    }
+
+    private void refreshButtons() {
+        bClear.setText("경로 지우기");
+        recBtn.setText(wantRec ? "녹화 정지" : "녹화 시작");
+        bMode.setText(scanner ? "모드: 스캐너" : "모드: 드론");
+        bSave.setText("지도 저장");
+        bBack.setText(backOn ? "후면카메라 켬" : "후면카메라 끔");
+        bVio.setText(useVio ? "후면VIO 켬" : "후면VIO 끔");
+        bFront.setText(useFront ? "전면VO 켬" : "전면VO 끔");
+        bAr.setText(useAruco ? "ArUco 켬" : "ArUco 끔");
+        bEval.setText("측정 리셋");
+    }
+
+    /** Commands from the phone buttons or the PC viewer ("CMD name value" over TCP 8767). */
+    private void command(String name, String val) {
+        boolean on = val.equals("1");
+        runOnUiThread(() -> {
+            switch (name) {
+                case "vio": useVio = on; resetEval = true; break;
+                case "front": useFront = on; resetEval = true; break;
+                case "aruco": useAruco = on; resetEval = true; break;
+                case "back": setBack(on); resetEval = true; break;
+                case "reset": resetEval = true; break;
+                case "clear": resetOrigin = true; trail.clear(); break;
+                case "scanner": scanner = on; break;
+                case "savemap": saveMapReq = true; break;
+                case "rec": if (backOn) wantRec = on; break;
+                default: return;
+            }
+            refreshButtons();
+        });
+    }
+
+    /** Back camera on/off = ARCore session resume/pause (VIO, ArUco, back preview and recording stop with it). */
+    private void setBack(boolean on) {
+        if (session == null || on == backOn) return;
+        synchronized (sessLock) {
+            try {
+                if (!on) { stopRec(); session.pause(); }
+                else session.resume();
+                backOn = on;
+            } catch (Exception e) {
+                info.setText("후면 카메라 전환 실패: " + e);
+            }
+        }
+    }
+
     // ---------------- recording (ARCore MP4 dataset: camera video + IMU, replayable) ----------------
     private void syncRec(Session s) {
         if (wantRec == recording) return;
@@ -263,7 +303,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             wantRec = recording;
             recPath = "녹화 실패: " + e.getMessage();
         }
-        runOnUiThread(() -> recBtn.setText(recording ? "녹화 정지" : "녹화 시작"));
+        runOnUiThread(this::refreshButtons);
     }
 
     private void stopRec() {
@@ -317,6 +357,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         Session s = session;
         if (s == null) return;
+        synchronized (sessLock) {
+        if (!backOn) { frontOnlyStep(); return; }
         try {
             s.setCameraTextureName(camTex);
             syncRec(s);
@@ -330,6 +372,58 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             final String msg = e.toString();
             runOnUiThread(() -> info.setText("오류: " + msg));
         }
+        }
+    }
+
+    /** Back camera off: attitude from the gyro (game rotation vector), horizontal position from the front-camera VO only. */
+    private void frontOnlyStep() {
+        long now = SystemClock.elapsedRealtime();
+        long tns = SystemClock.elapsedRealtimeNanos();
+        double[] fd = front.drain();
+        float[] Rwd = front.worldFromDevice();
+        double cy = Math.cos(yawOff), sy = Math.sin(yawOff);
+        double[] vpx = {fd[0], fd[2], -fd[1]};
+        double vx = vpx[0] * cy + vpx[2] * sy, vz = -vpx[0] * sy + vpx[2] * cy;
+        double scale = sDen > 0 && sUpdates >= 5 ? Math.max(0, sNum / sDen) : 0;
+        String src = "LOST";
+        float[] q = lastQ;
+        if (Rwd != null && haveYawOff) {
+            double[][] conv = {{Rwd[0], Rwd[1], Rwd[2]}, {Rwd[6], Rwd[7], Rwd[8]}, {-Rwd[3], -Rwd[4], -Rwd[5]}};   // GRV Z-up -> Y-up
+            double[][] ry = {{cy, 0, sy}, {0, 1, 0}, {-sy, 0, cy}};
+            double[][] m = {{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}};                                                  // device <- camGL
+            double[] qq = ArucoTracker.matToQuat(FrontCam.mul(FrontCam.mul(ry, conv), m));
+            q = new float[]{(float) qq[0], (float) qq[1], (float) qq[2], (float) qq[3]};
+            src = "ATT_ONLY";
+        }
+        if (useFront && fd[3] > 0 && haveYawOff && scale > 0) {
+            drPos[0] += scale * vx;
+            drPos[2] += scale * vz;
+            src = "FRONT_VO";
+        }
+        if (fd[4] > 0) {
+            frontVel[0] += 0.3f * ((float) (scale * vx / fd[4]) - frontVel[0]);
+            frontVel[1] = 0;
+            frontVel[2] += 0.3f * ((float) (scale * vz / fd[4]) - frontVel[2]);
+        }
+        if (resetEval) { resetEval = false; errSq = errMax = dist = 0; errN = 0; errNow = -1; distPrev = null; }
+        float x = drPos[0], yy = drPos[1], z = drPos[2];
+        if (distPrev != null) dist += Math.hypot(x - distPrev[0], z - distPrev[2]);
+        distPrev = new float[]{x, yy, z};
+        Pose out = new Pose(new float[]{x, yy, z}, q);
+        float[] nose = out.rotateVector(new float[]{-1, 0, 0});
+        double yaw = Math.toDegrees(Math.atan2(-nose[0], -nose[2]));
+        trail.add(x, z, (float) yaw);
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r";
+        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s\n",
+                tns, "BACK_OFF", x, yy, z, q[0], q[1], q[2], q[3], yaw, src, 0, 0.0, 0,
+                frontVel[0], frontVel[1], frontVel[2], frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
+                -1.0, -1.0, -1.0, dist, flags));
+        if (now - lastMapSend > 2000) { lastMapSend = now; server.send("MAP;" + aruco.mapString() + "\n"); }
+        if (now - lastUi < 66) return;
+        lastUi = now;
+        final String txt = String.format(Locale.US, "후면 카메라 끔 — 전면 VO만\n출처 %s  전면 %s  특징점 %d  %.0f fps  스케일 %.2f mm/px\nX %+7.3f  Z %+7.3f m  기수 %+6.1f°\n이동 %.2f m",
+                src, front.status, front.inliers, front.fps, scale * 1000, x, z, yaw, dist);
+        runOnUiThread(() -> { info.setText(txt); trail.invalidate(); });
     }
 
     private void drawBackground() {
@@ -539,7 +633,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             errSq += errNow * errNow; errN++; errMax = Math.max(errMax, errNow);
         }
         double rmse = errN > 0 ? Math.sqrt(errSq / errN) : -1;
-        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a");
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "B" + (scanner ? "S" : "s") + (recording ? "R" : "r");
         prevTs = tns;
         if (arPose != null) lastArAccept = now;
         // scanner mode: add tags that are not in the map yet (only while the pose is tag-corrected recently)

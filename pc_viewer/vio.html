@@ -21,6 +21,10 @@
   button:hover { background:#2d3e4f; }
   .row { display:flex; gap:8px; flex-wrap:wrap; }
   .muted { color:var(--muted); font-size:12px; }
+  .ctl { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .ctl button { padding:7px 4px; font-size:13px; }
+  .ctl button.on { background:#12301f; border-color:#2f7a4f; color:var(--ok); }
+  .ctl button.off { background:#3a1714; border-color:#7a2f2f; color:var(--bad); }
   .cams { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   figure { margin:0; } figcaption { color:var(--muted); font-size:12px; margin-bottom:4px; }
   .camwrap { aspect-ratio:1; background:#0b1015; border-radius:6px; overflow:hidden; display:grid; place-items:center; }
@@ -34,6 +38,18 @@
   <aside>
     <div><h1>VIO 위치 (폰 카메라 + IMU)</h1>
       <span id="conn" class="pill">연결 중</span> <span id="trk" class="pill">-</span> <span id="src" class="pill">-</span> <span id="rec" class="pill" hidden>● 녹화 중</span></div>
+    <div class="ctl">
+      <button class="tg" data-c="back" data-i="3">후면 카메라</button>
+      <button class="tg" data-c="vio" data-i="0">후면 VIO</button>
+      <button class="tg" data-c="front" data-i="1">전면 VO</button>
+      <button class="tg" data-c="aruco" data-i="2">ArUco 보정</button>
+      <button class="tg" data-c="scanner" data-i="4">스캐너 모드</button>
+      <button class="tg" data-c="rec" data-i="5">녹화</button>
+      <button data-c="reset">측정 리셋</button>
+      <button data-c="clear">경로 지우기</button>
+      <button data-c="savemap">지도 저장</button>
+    </div>
+    <div class="muted" id="cmdmsg">폰 조작: 버튼을 누르면 폰에 바로 적용됩니다. 초록 = 켜짐, 빨강 = 꺼짐.</div>
     <table>
       <tr><td class="k">X (오른쪽 +)</td><td class="v" id="x">–</td></tr>
       <tr><td class="k">고도 (태그면 기준)</td><td class="v" id="y">–</td></tr>
@@ -164,7 +180,13 @@ es.onmessage = ev => {
   $('src').textContent = r.src; $('src').className = 'pill ' + (r.src.startsWith('ARUCO') ? 'ok' : (r.src === 'VIO' ? '' : 'bad'));
   $('tags').textContent = r.tags + (r.tags ? '  (' + r.rep.toFixed(2) + ' px)' : '');
   $('rec').hidden = !r.rec;
-  const fl = r.flags || 'VFA';
+  const fl = r.flags || 'VFABsr';
+  lastFlags = fl;
+  document.querySelectorAll('.ctl .tg').forEach(b => {
+    const ch = fl[+b.dataset.i] || '';
+    const on = ch !== '' && ch === ch.toUpperCase();
+    b.classList.toggle('on', on); b.classList.toggle('off', !on);
+  });
   $('flags').textContent = (fl[0] === 'V' ? '켬' : '끔') + ' · ' + (fl[1] === 'F' ? '켬' : '끔') + ' · ' + (fl[2] === 'A' ? '켬' : '끔');
   const cm = v => v >= 0 ? (v * 100).toFixed(1) : '-';
   $('err').textContent = fl[2] === 'A' ? 'ArUco 보정 끄면 측정' : cm(r.err) + ' / ' + cm(r.rmse) + ' / ' + cm(r.emax) + ' cm';
@@ -183,6 +205,17 @@ $('origin').onclick = () => { if (last && origin) { origin = [origin[0] + last[0
 $('clear').onclick = () => { np = 0; pts.length = 0; dist = 0; pathGeo.setDrawRange(0, 0); };
 $('follow').onclick = () => { follow = !follow; $('follow').textContent = '카메라 따라가기: ' + (follow ? '켬' : '끔'); };
 
+let lastFlags = 'VFABsr';
+document.querySelectorAll('.ctl button').forEach(b => b.onclick = async () => {
+  const c = b.dataset.c;
+  let v = '';
+  if (b.classList.contains('tg')) { const ch = lastFlags[+b.dataset.i] || ''; v = (ch && ch === ch.toUpperCase()) ? '0' : '1'; }
+  try {
+    const r = await fetch('/cmd?c=' + c + '&v=' + v);
+    $('cmdmsg').textContent = r.ok ? '보냄: ' + b.textContent + (v ? (v === '1' ? ' 켜기' : ' 끄기') : '') : '폰에 보내기 실패 (연결 확인)';
+  } catch (e) { $('cmdmsg').textContent = '브리지 연결 실패'; }
+  if (c === 'clear') { np = 0; pts.length = 0; dist = 0; pathGeo.setDrawRange(0, 0); }
+});
 const tctx = $('top').getContext('2d');
 function drawTop() {
   const W = 600, c = W / 2; tctx.clearRect(0, 0, W, W);

@@ -21,6 +21,7 @@ lock = threading.Lock()
 ring = deque(maxlen=3000)          # (seq, row)
 seq = [0]
 state = {"connected": False, "err": "", "lines": 0}
+phone = {"sock": None}
 
 
 latest_jpg = {"B": None, "F": None}
@@ -64,6 +65,7 @@ def reader():
                 time.sleep(2)
             s = socket.create_connection(("127.0.0.1", 8767), timeout=5)
             s.settimeout(5)
+            phone["sock"] = s
             state.update(connected=True, err="")
             buf = b""
             while True:
@@ -113,6 +115,23 @@ class H(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith("/cmd"):
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            c, v = q.get("c", [""])[0], q.get("v", [""])[0]
+            ok = False
+            if c.isalnum() and (v == "" or v.isalnum()) and phone["sock"] is not None:
+                try:
+                    phone["sock"].sendall(f"CMD {c} {v}\n".encode())
+                    ok = True
+                except OSError:
+                    ok = False
+            body = b"ok" if ok else b"fail"
+            self.send_response(200 if ok else 503)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith("/stream"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
