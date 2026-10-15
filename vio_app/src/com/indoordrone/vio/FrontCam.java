@@ -48,6 +48,7 @@ public class FrontCam implements SensorEventListener {
     private final FrameServer frames;
     private HandlerThread thread, sensThread;
     public volatile long lastAccTs;     // timestamp of the newest accel sample (for the delay readout)
+    public final HoverCtl ctl = new HoverCtl();   // hover motor-thrust computation, ticked on every attitude sample
     private Handler handler;
     private CameraDevice dev;
     private CameraCaptureSession sess;
@@ -118,7 +119,7 @@ public class FrontCam implements SensorEventListener {
         if (lin != null) sm.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, sh);
         Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), gyr = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_FASTEST, sh);
-        if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_GAME, sh);
+        if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_FASTEST, sh);   // fast: rate damping of the hover controller
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             String id = null;
@@ -277,6 +278,7 @@ public class FrontCam implements SensorEventListener {
             if (!ownGravity) { System.arraycopy(e.values, 0, rawLin, 0, 3); processLin(e.values, e.timestamp); }
             return;
         }
+        float[] rc = null;
         synchronized (this) {
             SensorManager.getRotationMatrixFromVector(Rwd, e.values);
             haveRot = true;
@@ -284,7 +286,9 @@ public class FrontCam implements SensorEventListener {
             rotT[k] = e.timestamp;
             System.arraycopy(Rwd, 0, rotM[k], 0, 9);
             rotN++;
+            if (ctl.on) rc = Rwd.clone();
         }
+        ctl.tick(rc, rawGyro.clone(), e.timestamp);
     }
 
     private synchronized void processLin(float[] v, long ts) {

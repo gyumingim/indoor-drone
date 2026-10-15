@@ -126,13 +126,13 @@
       <h3>IMU 원본 <span class="unit">폰 축: x 오른쪽 · y 윗변 · z 화면 밖</span></h3>
       <table class="imu">
         <tr><th></th><th>x</th><th>y</th><th>z</th><th></th></tr>
-        <tr><td>가속도 (중력 포함)</td><td id="a0">–</td><td id="a1">–</td><td id="a2">–</td><td class="u">m/s²</td></tr>
+        <tr style="display:none"><td>가속도 (중력 포함)</td><td id="a0">–</td><td id="a1">–</td><td id="a2">–</td><td class="u">m/s²</td></tr>
         <tr><td>가속도 (중력 뺌, 보정 전)</td><td id="l0">–</td><td id="l1">–</td><td id="l2">–</td><td class="u">m/s²</td></tr>
         <tr><td>자이로</td><td id="g0">–</td><td id="g1">–</td><td id="g2">–</td><td class="u">rad/s</td></tr>
         <tr class="sep"><th></th><th>X</th><th>고도</th><th>Z</th><th></th></tr>
         <tr><td>가속도 바닥 기준</td><td id="w0">–</td><td id="w1">–</td><td id="w2">–</td><td class="u">m/s²</td></tr>
         <tr class="hl"><td>보정 후 가속도 (적분 입력, 평균)</td><td id="c0">–</td><td id="c1">–</td><td id="c2">–</td><td class="u">m/s²</td></tr>
-        <tr class="hl"><td>IMU 속도 (= 보정 후 가속도 그대로)</td><td id="iv0">–</td><td id="iv1">–</td><td id="iv2">–</td><td class="u">m/s</td></tr>
+        <tr class="hl"><td>IMU 속도 (보정 후 적분, 가속도 0이면 0)</td><td id="iv0">–</td><td id="iv1">–</td><td id="iv2">–</td><td class="u">m/s</td></tr>
       </table>
       <div class="calib">
         <label for="calibN">가만히 (각 단계)</label><input id="calibN" type="number" min="1" max="60" step="1" value="3"><span>초</span>
@@ -149,6 +149,23 @@
       <div class="muted">측정이 끝나면 IMU 적분 속도를 0으로 리셋. 보정 후 값이 0.3초 동안 0이면 멈춘 것으로 보고 속도 0. 순서: 1단계 N초 → 그동안 쌓인 적분 속도 ÷ N = 치우침, 이후 계속 뺌. 2단계 N초 → 치우침 뺀 값의 ±최대 = 문턱, 이후 그 안은 0 취급. 총 2N초 가만히.</div>
       <canvas id="imuplot" width="700" height="220"></canvas>
       <div class="legend"><span class="cx">X</span><span class="cy">고도</span><span class="cz">Z</span> 실선 = 보정 후 가속도(적분 입력), 점선 = IMU 적분 속도. 바닥 기준, 최근 6초. 둘 다 같은 바닥 축이라 직접 비교됩니다.</div>
+    </section>
+
+    <section class="card">
+      <h3>호버 계산 (폰) <span class="unit">계산만 · 모터로 안 보냄</span></h3>
+      <div class="calib"><button id="hoverBtn" class="off">현재 고도 정자세 호버: 끔</button></div>
+      <div class="muted">켜는 순간의 고도·기수를 목표로 잡고, 자세 샘플이 올 때마다 4개 모터 추력을 계산합니다. 기체 값(1 kg, 팔 12 cm, 모터당 최대 8 N)은 임시값.</div>
+      <div class="kv"><span>계산 시간 평균 · 최대</span><b id="hcomp">–</b></div>
+      <div class="kv"><span>센서 샘플 → 모터 추력 평균 · 최대</span><b id="hlat">–</b></div>
+      <div class="kv sub"><span>주기 · 최대 간격</span><b id="hrate">–</b></div>
+      <div class="kv sub"><span>고도 값 나이 (위치 계산 → 사용) · 카메라 → 위치</span><b id="halt">–</b></div>
+      <table class="imu">
+        <tr><th></th><th>M1 앞오른</th><th>M2 뒤왼</th><th>M3 앞왼</th><th>M4 뒤오른</th></tr>
+        <tr class="hl"><td>추력 N</td><td id="m0">–</td><td id="m1">–</td><td id="m2">–</td><td id="m3">–</td></tr>
+      </table>
+      <div class="kv sub"><span>총 추력 · 포화 모터</span><b id="hthr">–</b></div>
+      <div class="kv sub"><span>고도 지금 → 목표</span><b id="hnow">–</b></div>
+      <div class="kv sub"><span>기울기 오차 롤 · 피치 · 기수</span><b id="hatt">–</b></div>
     </section>
 
     <section class="card">
@@ -398,6 +415,22 @@ es.onmessage = ev => {
         $('zuptBtn').textContent = '정지 시 속도 0: ' + (zo ? '켬' : '끔');
         $('zuptBtn').className = zo ? 'on' : 'off';
       }
+      if (u.length >= 52) {                                  // hover controller (fields 31..51)
+        const ho = u[31] === 1;
+        $('hoverBtn').textContent = '현재 고도 정자세 호버: ' + (ho ? '켬' : '끔');
+        $('hoverBtn').className = ho ? 'on' : 'off';
+        const ms = v => v >= 0 ? v.toFixed(1) + ' ms' : '-';
+        if (ho && u[32] > 0) {
+          $('hcomp').textContent = u[33].toFixed(1) + ' · ' + u[34].toFixed(1) + ' µs';
+          $('hlat').textContent = u[35].toFixed(2) + ' · ' + u[36].toFixed(2) + ' ms';
+          $('hrate').textContent = u[32].toFixed(0) + ' Hz · ' + u[37].toFixed(1) + ' ms';
+          $('halt').textContent = (u[40] === 1 ? ms(u[38]) : '고도 없음 (후면 VIO/태그 필요)') + ' · ' + ms(u[39]);
+        } else ['hcomp', 'hlat', 'hrate', 'halt'].forEach(id => $(id).textContent = ho ? '측정 중…' : '–');
+        ['m0', 'm1', 'm2', 'm3'].forEach((id, k) => $(id).textContent = ho ? u[47 + k].toFixed(2) : '–');
+        $('hthr').textContent = ho ? u[46].toFixed(2) + ' N · ' + u[51] + '개' : '–';
+        $('hnow').textContent = ho ? fmt(u[41], 3) + ' → ' + fmt(u[42], 3) + ' m' : '–';
+        $('hatt').textContent = ho ? [u[43], u[44], u[45]].map(v => fmt(v, 1)).join(' · ') + '°' : '–';
+      }
       if (u.length >= 24) {
         const bo = u[23] === 1, has = Math.abs(u[20]) + Math.abs(u[21]) + Math.abs(u[22]) > 0;
         $('bias').textContent = ph === 1 ? '측정 중…' : (has ? [u[20], u[21], u[22]].map(v => fmt(v, 3)).join(' · ') + ' m/s²' : '측정 전 (0)');
@@ -466,7 +499,8 @@ es.onerror = () => { $('conn').textContent = '브리지 연결 끊김'; $('conn'
 
 $('calibBtn').onclick = () => sendCmd('calib', String(Math.max(1, Math.min(60, +$('calibN').value || 3))), '정지 측정 ' + $('calibN').value + '초');
 $('gravBtn').onclick = () => sendCmd('owngrav', $('gravBtn').classList.contains('on') ? '0' : '1', '중력 빼기 방식');
-$('zuptBtn').onclick = () => sendCmd('zupt', $('zuptBtn').classList.contains('on') ? '0' : '1', '정지 시 속도 0');
+$('hoverBtn').onclick = () => sendCmd('hover', $('hoverBtn').classList.contains('on') ? '0' : '1', '호버 계산');
+$('zuptBtn').onclick =() => sendCmd('zupt', $('zuptBtn').classList.contains('on') ? '0' : '1', '정지 시 속도 0');
 $('biasBtn').onclick = () => sendCmd('bias', $('biasBtn').classList.contains('on') ? '0' : '1', '치우침 빼기');
 $('dbandBtn').onclick = () => sendCmd('dband', $('dbandBtn').classList.contains('on') ? '0' : '1', '문턱 적용');
 $('follow').onclick = () => { follow = !follow; $('follow').textContent = '시점 따라가기: ' + (follow ? '켬' : '끔'); };

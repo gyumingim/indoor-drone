@@ -233,20 +233,26 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     /** IMU-only position: integrate gravity-free acceleration twice (drifts fast; kept for comparison). */
-    private int seenCalibGen;
+    private int seenCalibGen, seenCalibGenPure;
 
-    /** Always-on IMU "velocity" = the corrected accel itself (floor axes), no integration / ZUPT (never overwritten by the camera). */
+    /** Always-on IMU velocity = integral of the corrected accel (floor axes); an axis whose accel is 0 has velocity 0 at once (never overwritten by the camera). */
     private void integratePure(float[][] q, boolean movePos) {
+        if (front.calibGen != seenCalibGenPure) { seenCalibGenPure = front.calibGen; pureVel[0] = pureVel[1] = pureVel[2] = 0; }
         double c = Math.cos(yawOff), sn = Math.sin(yawOff);
         double sx = 0, sy = 0, sz = 0, st = 0;
         for (float[] a : q) {
             double fx = a[0], fy = a[2], fz = -a[1];
             double ax = fx * c + fz * sn, az = -fx * sn + fz * c;
+            if (Math.abs(ax) <= 0.1) ax = 0;   // |accel| <= 0.1 m/s^2 counts as 0
+            if (Math.abs(fy) <= 0.1) fy = 0;
+            if (Math.abs(az) <= 0.1) az = 0;
             sx += ax * a[3]; sy += fy * a[3]; sz += az * a[3]; st += a[3];
-            if (movePos) { drPos[0] += ax * a[3]; drPos[1] += fy * a[3]; drPos[2] += az * a[3]; }
+            pureVel[0] = ax == 0 ? 0 : pureVel[0] + (float) (ax * a[3]);
+            pureVel[1] = fy == 0 ? 0 : pureVel[1] + (float) (fy * a[3]);
+            pureVel[2] = az == 0 ? 0 : pureVel[2] + (float) (az * a[3]);
+            if (movePos) { drPos[0] += pureVel[0] * a[3]; drPos[1] += pureVel[1] * a[3]; drPos[2] += pureVel[2] * a[3]; }
         }
         if (st > 0) { pureAcc[0] = (float) (sx / st); pureAcc[1] = (float) (sy / st); pureAcc[2] = (float) (sz / st); }
-        System.arraycopy(pureAcc, 0, pureVel, 0, 3);   // velocity := corrected accel, as is
     }
 
     private boolean imuStep(float[][] q) {
@@ -272,12 +278,22 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             fx = ux * c + uz * sn; fy = wz; fz = -ux * sn + uz * c;
         }
         float[] th = front.thresh;
-        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d,%d,%.1f\n",
+        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d,%d,%.1f",
                 a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, pureVel[0], pureVel[1], pureVel[2],
                 th[0], th[1], th[2], front.calibRemaining(), front.dband ? 1 : 0,
                 front.bias[0], front.bias[1], front.bias[2], front.useBias ? 1 : 0, front.calibPhase,
                 pureAcc[0], pureAcc[1], pureAcc[2], front.zupt ? 1 : 0, front.ownGravity ? 1 : 0,
-                front.lastAccTs > 0 ? (SystemClock.elapsedRealtimeNanos() - front.lastAccTs) * 1e-6 : -1));
+                front.lastAccTs > 0 ? (SystemClock.elapsedRealtimeNanos() - front.lastAccTs) * 1e-6 : -1)
+                + hoverFields() + "\n");
+    }
+
+    /** Hover controller readout appended to the IMU line (fields 31..51): on, timing, errors, thrust, 4 motors. */
+    private String hoverFields() {
+        HoverCtl h = front.ctl;
+        return String.format(Locale.US, ",%d,%.1f,%.1f,%.1f,%.2f,%.2f,%.2f,%.1f,%.1f,%d,%.3f,%.3f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%d",
+                h.on ? 1 : 0, h.hz, h.compUsMean, h.compUsMax, h.latMsMean, h.latMsMax, h.gapMsMax, h.altAgeMs, h.pipeMs,
+                h.altOk ? 1 : 0, h.altNow, h.altTarget, h.rollErr, h.pitchErr, h.yawErr, h.thrust,
+                h.motor[0], h.motor[1], h.motor[2], h.motor[3], h.sat);
     }
 
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
@@ -327,6 +343,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 case "bias": front.useBias = on; break;
                 case "zupt": front.zupt = on; break;
                 case "owngrav": front.ownGravity = on; break;
+                case "hover": front.ctl.on = on; break;
                 case "aruco": useAruco = on; resetEval = true; break;
                 case "back": setBack(on); resetEval = true; break;
                 case "reset": resetEval = true; pureVel[0] = pureVel[1] = pureVel[2] = 0; break;
@@ -711,6 +728,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 vel[2] += a * ((z - prevPos[2]) / dt - vel[2]);
             }
             prevPos = new float[]{x, yy, z};
+            if (tns != prevTs && !"IMU_ONLY".equals(src) && !"FRONT_VO".equals(src)) {   // measured altitude, new camera frame only
+                long boot = SystemClock.elapsedRealtimeNanos(), fT = tns;
+                if (Math.abs(boot - fT) > 1_000_000_000L) fT += boot - System.nanoTime();   // ARCore time may be CLOCK_MONOTONIC
+                front.ctl.setAlt(yy, vel[1], fT, boot);
+            }
         }
         // ---- evaluation: estimate (without ArUco correction) vs raw ArUco pose ----
         if (resetEval) { resetEval = false; errSq = errMax = dist = 0; errN = 0; errNow = -1; distPrev = null; }
