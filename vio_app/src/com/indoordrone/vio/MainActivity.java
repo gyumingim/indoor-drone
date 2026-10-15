@@ -228,6 +228,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         else info.setText("카메라 권한이 필요합니다");
     }
 
+    /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
+    private static final double ASSUMED_CEILING_M = 2.0;
+    private double frontScale() {
+        if (sDen > 0 && sUpdates >= 5 && sNum > 0) return sNum / sDen;
+        return ASSUMED_CEILING_M / front.fx();
+    }
+
+    private String scaleMode() { return sDen > 0 && sUpdates >= 5 && sNum > 0 ? "L" : "A"; }
+
     // ---------------- controls (phone buttons and PC commands share this) ----------------
     private Button bClear, bMode, bSave, bBack, bVio, bFront, bAr, bEval;
     private volatile boolean backOn = true;
@@ -388,7 +397,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         double cy = Math.cos(yawOff), sy = Math.sin(yawOff);
         double[] vpx = {fd[0], fd[2], -fd[1]};
         double vx = vpx[0] * cy + vpx[2] * sy, vz = -vpx[0] * sy + vpx[2] * cy;
-        double scale = sDen > 0 && sUpdates >= 5 ? Math.max(0, sNum / sDen) : 0;
+        double scale = frontScale();
         String src = "LOST";
         float[] q = lastQ;
         if (Rwd != null && haveYawOff) {
@@ -418,10 +427,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         double yaw = Math.toDegrees(Math.atan2(-nose[0], -nose[2]));
         trail.add(x, z, (float) yaw);
         String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r";
-        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s\n",
+        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s,%.1f,%.1f,%s,%s,%s\n",
                 tns, "BACK_OFF", x, yy, z, q[0], q[1], q[2], q[3], yaw, src, 0, 0.0, 0,
                 frontVel[0], frontVel[1], frontVel[2], frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
-                -1.0, -1.0, -1.0, dist, flags));
+                -1.0, -1.0, -1.0, dist, flags, front.fps, 0.0f, "off", scaleMode(), front.status.replace(',', ' ').replace(' ', '_')));
         if (now - lastMapSend > 2000) { lastMapSend = now; server.send("MAP;" + aruco.mapString() + "\n"); }
         if (now - lastUi < 66) return;
         lastUi = now;
@@ -589,7 +598,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 winDx = winDz = winVx = winVz = winT = 0;
             }
         } else { winDx = winDz = winVx = winVz = winT = 0; }
-        double scale = sDen > 0 && sUpdates >= 5 ? Math.max(0, sNum / sDen) : 0;   // 0 = not learned yet
+        double scale = frontScale();   // 0 = not learned yet
         double fdt = fd[4];                                  // front-camera time covered (its own timestamps)
         if (fdt > 0) {
             float a = 0.3f;
@@ -656,10 +665,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (out == null) prevPos = null;
         int tags = ar != null ? ar.tags : 0;
         double rep = ar != null ? ar.reprojPx : 0;
-        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s\n",
+        server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s,%.1f,%.1f,%s,%s,%s\n",
                 tns, ts.name(), x, yy, z, q[0], q[1], q[2], q[3], yaw, src, tags, rep, recording ? 1 : 0,
                 vel[0], vel[1], vel[2], frontVel[0], frontVel[1], frontVel[2], front.features, scale,
-                errNow, rmse, errN > 0 ? errMax : -1, dist, flags));
+                errNow, rmse, errN > 0 ? errMax : -1, dist, flags, front.fps, fps, gateState, scaleMode(), front.status.replace(',', ' ').replace(' ', '_')));
         if (log != null) {
             try {
                 float[] at = arRaw != null ? arRaw.getTranslation() : new float[3];

@@ -103,7 +103,12 @@ def reader():
                                               "rmse": float(p[23]) if len(p) > 26 else -1.0,
                                               "emax": float(p[24]) if len(p) > 26 else -1.0,
                                               "dist": float(p[25]) if len(p) > 26 else 0.0,
-                                              "flags": p[26] if len(p) > 26 else "VFA"}))
+                                              "flags": p[26] if len(p) > 26 else "VFA",
+                                              "ffps": float(p[27]) if len(p) > 31 else 0.0,
+                                              "afps": float(p[28]) if len(p) > 31 else 0.0,
+                                              "gate": p[29] if len(p) > 31 else "",
+                                              "smode": p[30] if len(p) > 31 else "",
+                                              "fstat": p[31] if len(p) > 31 else ""}))
                         state["lines"] += 1
         except Exception as e:  # noqa: BLE001
             state.update(connected=False, err=str(e))

@@ -60,6 +60,8 @@ public class FrontCam implements SensorEventListener {
 
     // intrinsics (scaled to W x H) and camera<-device rotation (OpenCV camera axes)
     private double fx = 500, fy = 500, cx = W / 2.0, cy = H / 2.0;
+
+    public double fx() { return fx; }
     private double[][] Rcd = {{0, 1, 0}, {1, 0, 0}, {0, 0, 1}};   // fallback guess, replaced by LENS_POSE_ROTATION
     private boolean poseFromHal;
 
@@ -244,6 +246,9 @@ public class FrontCam implements SensorEventListener {
     }
 
     private void track(Mat gray, long imgT) {
+        // camera timestamps may be CLOCK_MONOTONIC (timestamp source UNKNOWN) while sensor events use elapsedRealtimeNanos
+        long boot = android.os.SystemClock.elapsedRealtimeNanos();
+        if (Math.abs(boot - imgT) > 1_000_000_000L) imgT += boot - System.nanoTime();
         double[][] Rw = rwdAt(imgT);
         double frameDt = prevImgT > 0 ? (imgT - prevImgT) * 1e-9 : 0;
         prevImgT = imgT;

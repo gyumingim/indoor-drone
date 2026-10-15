@@ -7,8 +7,29 @@
   :root { --bg:#0e1419; --panel:#17212b; --fg:#e3eaf1; --muted:#8fa0b2; --acc:#4fc3f7; --hot:#ff7043; --ok:#5fd39a; --bad:#ff8a80; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.5 "Malgun Gothic",system-ui,sans-serif; }
   #wrap { display:grid; grid-template-columns: 1fr 380px; height:100%; }
-  #view { position:relative; min-width:0; }
-  canvas#three { width:100%; height:100%; display:block; }
+  #view { position:relative; min-width:0; display:grid; grid-template-rows:auto 1fr; min-height:0; }
+  #threewrap { position:relative; min-height:0; }
+  canvas#three { width:100%; height:100%; display:block; position:absolute; inset:0; }
+  #flow { background:#121a22; border-bottom:1px solid #26323e; padding:8px 12px 4px; }
+  #flow h2 { font-size:13px; margin:0 0 2px; color:var(--muted); font-weight:500; }
+  #flow svg { width:100%; height:auto; display:block; max-height:300px; }
+  .node rect { fill:#17212b; stroke:#33475b; stroke-width:1.5; rx:8; }
+  .node.on rect { stroke:#2f7a4f; fill:#12251b; }
+  .node.off rect { stroke:#4a3030; fill:#1d1517; stroke-dasharray:5 4; }
+  .node.bad rect { stroke:#b44; fill:#2a1416; }
+  .node.click { cursor:pointer; }
+  .node.click:hover rect { stroke-width:2.5; }
+  .node .t { fill:var(--fg); font:600 14px "Malgun Gothic",sans-serif; }
+  .node .s { fill:var(--muted); font:12px "Malgun Gothic",sans-serif; }
+  .node .k { fill:var(--ok); font:600 11px "Malgun Gothic",sans-serif; }
+  .node.off .k { fill:var(--bad); }
+  .edge { stroke:#33475b; stroke-width:2; fill:none; }
+  .edge.on { stroke:#4fc3f7; stroke-dasharray:6 6; animation:flow 0.8s linear infinite; }
+  .edge.dash { stroke-dasharray:3 5; }
+  .edge.dash.on { stroke:#e040fb; }
+  .elabel { fill:var(--muted); font:11px "Malgun Gothic",sans-serif; }
+  @keyframes flow { to { stroke-dashoffset:-12; } }
+  @media (prefers-reduced-motion: reduce) { .edge.on { animation:none; } }
   aside { background:var(--panel); padding:16px; display:grid; gap:14px; align-content:start; overflow:auto; }
   h1 { font-size:17px; margin:0; }
   .pill { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; background:#333; }
@@ -34,15 +55,21 @@
 </head>
 <body>
 <div id="wrap">
-  <div id="view"><canvas id="three"></canvas></div>
+  <div id="view">
+    <div id="flow">
+      <h2>데이터 흐름 — 센서 → 처리 → 융합 → 위치. 파란 점선 = 지금 실제로 쓰이는 길. 테두리 있는 상자를 누르면 켜고 끕니다.</h2>
+      <svg viewBox="0 0 960 250" role="img" aria-label="센서에서 위치까지 데이터 흐름도">
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5a7086"/></marker></defs>
+        <g id="edges"></g>
+        <g id="nodes"></g>
+      </svg>
+    </div>
+    <div id="threewrap"><canvas id="three"></canvas></div>
+  </div>
   <aside>
     <div><h1>VIO 위치 (폰 카메라 + IMU)</h1>
       <span id="conn" class="pill">연결 중</span> <span id="trk" class="pill">-</span> <span id="src" class="pill">-</span> <span id="rec" class="pill" hidden>● 녹화 중</span></div>
     <div class="ctl">
-      <button class="tg" data-c="back" data-i="3">후면 카메라</button>
-      <button class="tg" data-c="vio" data-i="0">후면 VIO</button>
-      <button class="tg" data-c="front" data-i="1">전면 VO</button>
-      <button class="tg" data-c="aruco" data-i="2">ArUco 보정</button>
       <button class="tg" data-c="scanner" data-i="4">스캐너 모드</button>
       <button class="tg" data-c="rec" data-i="5">녹화</button>
       <button data-c="reset">측정 리셋</button>
@@ -142,7 +169,99 @@ addEventListener('mouseup', () => drag = null);
 addEventListener('mousemove', e => { if (!drag) return; az -= (e.clientX - drag[0]) * 0.008; el = Math.max(-1.4, Math.min(1.4, el + (e.clientY - drag[1]) * 0.008)); drag = [e.clientX, e.clientY]; });
 cv.addEventListener('wheel', e => { rad = Math.max(0.3, Math.min(60, rad * (e.deltaY > 0 ? 1.1 : 0.9))); e.preventDefault(); }, {passive: false});
 
-function resize() { const r = cv.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); }
+// ---------------- data-flow diagram ----------------
+const NODES = {
+  camB:  {x: 10,  y: 12,  t: '후면 카메라',   cmd: 'back',  fi: 3},
+  imu:   {x: 10,  y: 92,  t: 'IMU (자이로·가속도)'},
+  camF:  {x: 10,  y: 172, t: '전면 카메라'},
+  vio:   {x: 270, y: 12,  t: 'ARCore VIO',   cmd: 'vio',   fi: 0},
+  aruco: {x: 270, y: 92,  t: 'ArUco 태그',    cmd: 'aruco', fi: 2},
+  fvo:   {x: 270, y: 172, t: '전면 VO (천장)', cmd: 'front', fi: 1},
+  fuse:  {x: 540, y: 92,  t: '위치 융합'},
+  out:   {x: 780, y: 92,  t: '위치·자세·속도'},
+};
+const NW = 200, NH = 66;
+const EDGES = [
+  ['camB', 'vio', '영상'], ['imu', 'vio', ''], ['camB', 'aruco', '영상'],
+  ['camF', 'fvo', '영상'], ['imu', 'fvo', '회전 빼기'],
+  ['vio', 'fuse', '연속 위치'], ['aruco', 'fuse', '절대 보정'], ['fvo', 'fuse', '대체 위치'],
+  ['imu', 'fuse', '자세'], ['vio', 'fvo', '스케일 학습', true], ['fuse', 'out', ''],
+];
+const svgNS = 'http://www.w3.org/2000/svg';
+const nodeEls = {}, edgeEls = [];
+function mk(tag, attrs, parent) { const e = document.createElementNS(svgNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
+(function buildFlow() {
+  const ge = $('edges'), gn = $('nodes');
+  for (const [a, b, label, dashed] of EDGES) {
+    const A = NODES[a], B = NODES[b];
+    let x1 = A.x + NW, y1 = A.y + NH / 2, x2 = B.x, y2 = B.y + NH / 2;
+    if (dashed) { x1 = A.x + NW / 2; y1 = A.y + NH; x2 = B.x + NW / 2; y2 = B.y; }
+    const mx = (x1 + x2) / 2;
+    const d = dashed ? `M${x1},${y1} C${x1 + 60},${(y1 + y2) / 2} ${x2 + 60},${(y1 + y2) / 2} ${x2},${y2 - 2}`
+                     : `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 3},${y2}`;
+    const path = mk('path', {d, class: 'edge' + (dashed ? ' dash' : ''), 'marker-end': 'url(#ah)'}, ge);
+    if (label) {
+      const tx = dashed ? x1 + 48 : mx, ty = dashed ? (y1 + y2) / 2 + 4 : (y1 + y2) / 2 - 5;
+      mk('text', {x: tx, y: ty, class: 'elabel', 'text-anchor': 'middle'}, ge).textContent = label;
+    }
+    edgeEls.push({a, b, dashed, path});
+  }
+  for (const id in NODES) {
+    const n = NODES[id];
+    const g = mk('g', {class: 'node' + (n.cmd ? ' click' : ''), transform: `translate(${n.x},${n.y})`}, gn);
+    mk('rect', {width: NW, height: NH}, g);
+    mk('text', {x: 12, y: 22, class: 't'}, g).textContent = n.t;
+    n.sub = mk('text', {x: 12, y: 42, class: 's'}, g);
+    n.sub2 = mk('text', {x: 12, y: 58, class: 's'}, g);
+    if (n.cmd) {
+      n.key = mk('text', {x: NW - 10, y: 20, class: 'k', 'text-anchor': 'end'}, g);
+      g.addEventListener('click', () => sendCmd(n.cmd, isOn(n.fi) ? '0' : '1', n.t));
+    }
+    nodeEls[id] = g;
+  }
+})();
+function isOn(i) { const ch = lastFlags[i] || ''; return ch !== '' && ch === ch.toUpperCase(); }
+async function sendCmd(c, v, label) {
+  try {
+    const r = await fetch('/cmd?c=' + c + '&v=' + v);
+    $('cmdmsg').textContent = r.ok ? '보냄: ' + label + (v ? (v === '1' ? ' 켜기' : ' 끄기') : '') : '폰에 보내기 실패 (USB 연결 확인)';
+  } catch (e) { $('cmdmsg').textContent = '브리지 연결 실패'; }
+}
+function setNode(id, state, sub, sub2) {
+  const g = nodeEls[id], n = NODES[id];
+  g.classList.remove('on', 'off', 'bad'); if (state) g.classList.add(state);
+  n.sub.textContent = sub || ''; n.sub2.textContent = sub2 || '';
+  if (n.key) n.key.textContent = isOn(n.fi) ? '켬 ●' : '끔 ○';
+}
+function renderFlow(r) {
+  const fl = r.flags || 'VFABsr';
+  const back = fl[3] === 'B', useV = fl[0] === 'V', useF = fl[1] === 'F', useA = fl[2] === 'A';
+  const src = r.src || '';
+  const vioTrk = back && r.st === 'TRACKING';
+  const fOk = (r.ffps || 0) > 1;
+  setNode('camB', back ? 'on' : 'off', back ? `ARCore ${(r.afps || 0).toFixed(0)} fps · 640×480` : '꺼짐 (ARCore 정지)', back ? 'VIO·ArUco·녹화에 사용' : 'VIO·ArUco 안 됨');
+  setNode('imu', 'on', '가속도·자이로 500 Hz', '회전벡터 → 기울기 보정');
+  setNode('camF', fOk ? 'on' : 'bad', fOk ? `${r.ffps.toFixed(0)} fps · 특징점 ${r.ff}` : '안 들어옴', (r.fstat || '').replace(/_/g, ' '));
+  setNode('vio', !useV || !back ? 'off' : (vioTrk ? 'on' : 'bad'), !back ? '후면 카메라 꺼짐' : (useV ? (vioTrk ? '추적 중' : '추적 잃음: ' + r.st) : '사용 안 함'), '카메라 + IMU → 연속 위치');
+  setNode('aruco', !useA || !back ? 'off' : (r.tags > 0 ? 'on' : null),
+    !back ? '후면 카메라 꺼짐' : (useA ? `보이는 태그 ${r.tags}개 · ${r.gate || '-'}` : '보정 끔 → 정답으로만 사용'),
+    useA ? '보이면 위치를 바로잡음' : '오차 측정 중');
+  setNode('fvo', !useF ? 'off' : (fOk ? 'on' : 'bad'),
+    useF ? `스케일 ${(r.sc * 1000).toFixed(2)} mm/px (${r.smode === 'L' ? '학습됨' : '천장 2 m 가정'})` : '사용 안 함',
+    '천장 흐름 → 수평 이동');
+  setNode('fuse', src === 'LOST' ? 'bad' : 'on', '출처: ' + src, src === 'ARUCO+VIO' ? 'VIO에 태그 보정' : src === 'VIO' ? '태그 안 보임 → VIO로 이어감'
+    : src === 'FRONT_VO' ? '전면 VO로 수평 이동' : src === 'ATT_ONLY' ? '자세만 (위치 고정)' : src === 'ARUCO' ? '태그만' : src === 'VIO_LOCAL' ? '태그 본 적 없음' : '');
+  setNode('out', 'on', `X ${r.p[0].toFixed(2)}  Y ${r.p[1].toFixed(2)}  Z ${r.p[2].toFixed(2)} m`, `속도 ${Math.hypot(r.v[0], r.v[1], r.v[2]).toFixed(2)} m/s`);
+  const act = {
+    'camB>vio': back && useV, 'imu>vio': back && useV, 'camB>aruco': back,
+    'camF>fvo': fOk && useF, 'imu>fvo': fOk && useF,
+    'vio>fuse': src.includes('VIO'), 'aruco>fuse': src.startsWith('ARUCO'), 'fvo>fuse': src === 'FRONT_VO',
+    'imu>fuse': src === 'ATT_ONLY' || (src === 'FRONT_VO' && !back), 'vio>fvo': back && vioTrk && useF, 'fuse>out': src !== 'LOST',
+  };
+  for (const e of edgeEls) e.path.classList.toggle('on', !!act[e.a + '>' + e.b]);
+}
+
+function resize() { const r = $('threewrap').getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
 function rel(p) { return origin ? [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]] : p; }
@@ -182,6 +301,7 @@ es.onmessage = ev => {
   $('rec').hidden = !r.rec;
   const fl = r.flags || 'VFABsr';
   lastFlags = fl;
+  renderFlow(r);
   document.querySelectorAll('.ctl .tg').forEach(b => {
     const ch = fl[+b.dataset.i] || '';
     const on = ch !== '' && ch === ch.toUpperCase();
