@@ -94,7 +94,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private File mapFile;
     // source toggles for comparing VO performance; ArUco (when not used for correction) is the reference
     private volatile boolean useVio = true, useFront = true, useAruco = true, useImu = false;
-    private final float[] imuVel = new float[3];   // IMU-only dead reckoning velocity (floor frame)
+    private final float[] imuVel = new float[3];
+    private final float[] rawVel = new float[3];   // unfiltered camera velocity (for the IMU hand-off)   // IMU-only dead reckoning velocity (floor frame)
     private volatile boolean resetEval = true;
     private double errNow = -1, errSq, errMax, dist;
     private int errN;
@@ -255,11 +256,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             fx = ux * c + uz * sn; fy = wz; fz = -ux * sn + uz * c;
         }
         float[] th = front.thresh;
-        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d\n",
+        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d,%.4f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%d,%d\n",
                 a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, imuVel[0], imuVel[1], imuVel[2],
                 th[0], th[1], th[2], front.calibRemaining(), front.dband ? 1 : 0,
                 front.bias[0], front.bias[1], front.bias[2], front.useBias ? 1 : 0, front.calibPhase,
-                front.corrLin[0], front.corrLin[1], front.corrLin[2], front.zupt ? 1 : 0));
+                front.corrLin[0], front.corrLin[1], front.corrLin[2], front.zupt ? 1 : 0, front.ownGravity ? 1 : 0));
     }
 
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
@@ -308,6 +309,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 case "dband": front.dband = on; break;
                 case "bias": front.useBias = on; break;
                 case "zupt": front.zupt = on; break;
+                case "owngrav": front.ownGravity = on; break;
                 case "aruco": useAruco = on; resetEval = true; break;
                 case "back": setBack(on); resetEval = true; break;
                 case "reset": resetEval = true; break;
@@ -654,7 +656,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             frontVel[2] += a * ((float) (scale * vz / fdt) - frontVel[2]);
         }
         float[][] imuQ = front.drainImu();
-        if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); System.arraycopy(vel, 0, imuVel, 0, 3); }
+        if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); for (int k = 0; k < 3; k++) imuVel[k] = 0.5f * imuVel[k] + 0.5f * rawVel[k]; }   // follow the camera, little lag
         else if (frontOk && scale > 0 && (haveCorr || !useVio)) {
             drPos[0] += scale * vx; drPos[2] += scale * vz;
             out = new Pose(drPos.clone(), lastQ);
@@ -677,6 +679,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             float[] up = out.rotateVector(new float[]{0, 0, 1});       // screen normal (front camera axis)
             tilt = Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, up[1]))));
             trail.add(x, z, (float) yaw);
+            if (prevPos != null && dt > 0 && dt < 0.5 && !"IMU_ONLY".equals(src) && !"FRONT_VO".equals(src)) {
+                rawVel[0] = (x - prevPos[0]) / dt; rawVel[1] = (yy - prevPos[1]) / dt; rawVel[2] = (z - prevPos[2]) / dt;
+            }
             if (prevPos != null && dt > 0 && dt < 0.5) {
                 float a = 0.3f;
                 vel[0] += a * ((x - prevPos[0]) / dt - vel[0]);

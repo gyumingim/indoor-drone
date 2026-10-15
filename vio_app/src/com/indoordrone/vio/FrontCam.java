@@ -112,7 +112,7 @@ public class FrontCam implements SensorEventListener {
         Sensor lin = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
         if (lin != null) sm.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, handler);
         Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), gyr = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME, handler);
+        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_FASTEST, handler);
         if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_GAME, handler);
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
@@ -245,52 +245,29 @@ public class FrontCam implements SensorEventListener {
         return e > 0 ? Math.max(0, (e - android.os.SystemClock.elapsedRealtimeNanos()) * 1e-9) : 0;
     }
 
+    // gravity-free acceleration source: own = raw accelerometer minus gravity from the gyro attitude (no filter lag),
+    // otherwise Android's TYPE_LINEAR_ACCELERATION (a fused virtual sensor that lags)
+    public volatile boolean ownGravity = true;
+    private static final float G = SensorManager.GRAVITY_EARTH;
+
     @Override public void onSensorChanged(SensorEvent e) {
         int type = e.sensor.getType();
-        if (type == Sensor.TYPE_ACCELEROMETER) { System.arraycopy(e.values, 0, rawAcc, 0, 3); return; }
+        if (type == Sensor.TYPE_ACCELEROMETER) {
+            System.arraycopy(e.values, 0, rawAcc, 0, 3);
+            if (ownGravity) {
+                float[] l;
+                synchronized (this) {
+                    if (!haveRot) return;
+                    l = new float[]{e.values[0] - Rwd[6] * G, e.values[1] - Rwd[7] * G, e.values[2] - Rwd[8] * G};   // a - R^T g
+                }
+                System.arraycopy(l, 0, rawLin, 0, 3);
+                processLin(l, e.timestamp);
+            }
+            return;
+        }
         if (type == Sensor.TYPE_GYROSCOPE) { System.arraycopy(e.values, 0, rawGyro, 0, 3); return; }
         if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
-            System.arraycopy(e.values, 0, rawLin, 0, 3);
-            synchronized (this) {
-                if (calibEnd > 0) {
-                    if (e.timestamp < calibEnd) {
-                        if (calibPhase == 1) {
-                            float cdt = calibPrevT > 0 ? (e.timestamp - calibPrevT) * 1e-9f : 0;
-                            calibPrevT = e.timestamp;
-                            for (int k = 0; k < 3; k++) calibVel[k] += e.values[k] * cdt;   // velocity piling up while still
-                            calibT += cdt;
-                        } else {
-                            for (int k = 0; k < 3; k++) calibMax[k] = Math.max(calibMax[k], Math.abs(e.values[k] - bias[k]));
-                        }
-                    } else if (calibPhase == 1) {
-                        for (int k = 0; k < 3; k++) bias[k] = calibT > 0 ? (float) (calibVel[k] / calibT) : 0;
-                        calibPhase = 2;
-                        calibEnd = e.timestamp + calibLen;
-                    } else {
-                        System.arraycopy(calibMax, 0, thresh, 0, 3);
-                        calibGen++;
-                        calibPhase = 0;
-                        calibEnd = 0;
-                    }
-                }
-                float dt = lastAccT > 0 ? (e.timestamp - lastAccT) * 1e-9f : 0;
-                lastAccT = e.timestamp;
-                if (!haveRot || dt <= 0 || dt > 0.1f) return;
-                float ax = e.values[0], ay = e.values[1], az = e.values[2];
-                if (useBias) { ax -= bias[0]; ay -= bias[1]; az -= bias[2]; }
-                if (dband) {                                   // below the stillness maximum = noise -> 0
-                    if (Math.abs(ax) <= thresh[0]) ax = 0;
-                    if (Math.abs(ay) <= thresh[1]) ay = 0;
-                    if (Math.abs(az) <= thresh[2]) az = 0;
-                }
-                corrLin[0] = ax; corrLin[1] = ay; corrLin[2] = az;
-                boolean calibrated = thresh[0] + thresh[1] + thresh[2] > 0;
-                stillT = (calibrated && ax == 0 && ay == 0 && az == 0) ? stillT + dt : 0;
-                float still = (zupt && stillT >= 0.3) ? 1 : 0;      // 0.3 s inside the deadband -> standing still
-                imuQ.add(new float[]{Rwd[0] * ax + Rwd[1] * ay + Rwd[2] * az, Rwd[3] * ax + Rwd[4] * ay + Rwd[5] * az,
-                        Rwd[6] * ax + Rwd[7] * ay + Rwd[8] * az, dt, still});
-                if (imuQ.size() > 4000) imuQ.subList(0, 2000).clear();
-            }
+            if (!ownGravity) { System.arraycopy(e.values, 0, rawLin, 0, 3); processLin(e.values, e.timestamp); }
             return;
         }
         synchronized (this) {
@@ -301,6 +278,47 @@ public class FrontCam implements SensorEventListener {
             System.arraycopy(Rwd, 0, rotM[k], 0, 9);
             rotN++;
         }
+    }
+
+    private synchronized void processLin(float[] v, long ts) {
+        if (calibEnd > 0) {
+            if (ts < calibEnd) {
+                if (calibPhase == 1) {
+                    float cdt = calibPrevT > 0 ? (ts - calibPrevT) * 1e-9f : 0;
+                    calibPrevT = ts;
+                    for (int k = 0; k < 3; k++) calibVel[k] += v[k] * cdt;   // velocity piling up while still
+                    calibT += cdt;
+                } else {
+                    for (int k = 0; k < 3; k++) calibMax[k] = Math.max(calibMax[k], Math.abs(v[k] - bias[k]));
+                }
+            } else if (calibPhase == 1) {
+                for (int k = 0; k < 3; k++) bias[k] = calibT > 0 ? (float) (calibVel[k] / calibT) : 0;
+                calibPhase = 2;
+                calibEnd = ts + calibLen;
+            } else {
+                System.arraycopy(calibMax, 0, thresh, 0, 3);
+                calibGen++;
+                calibPhase = 0;
+                calibEnd = 0;
+            }
+        }
+        float dt = lastAccT > 0 ? (ts - lastAccT) * 1e-9f : 0;
+        lastAccT = ts;
+        if (!haveRot || dt <= 0 || dt > 0.1f) return;
+        float ax = v[0], ay = v[1], az = v[2];
+        if (useBias) { ax -= bias[0]; ay -= bias[1]; az -= bias[2]; }
+        if (dband) {                                   // below the stillness maximum = noise -> 0
+            if (Math.abs(ax) <= thresh[0]) ax = 0;
+            if (Math.abs(ay) <= thresh[1]) ay = 0;
+            if (Math.abs(az) <= thresh[2]) az = 0;
+        }
+        corrLin[0] = ax; corrLin[1] = ay; corrLin[2] = az;
+        boolean calibrated = thresh[0] + thresh[1] + thresh[2] > 0;
+        stillT = (calibrated && ax == 0 && ay == 0 && az == 0) ? stillT + dt : 0;
+        float still = (zupt && stillT >= 0.3) ? 1 : 0;      // 0.3 s inside the deadband -> standing still
+        imuQ.add(new float[]{Rwd[0] * ax + Rwd[1] * ay + Rwd[2] * az, Rwd[3] * ax + Rwd[4] * ay + Rwd[5] * az,
+                Rwd[6] * ax + Rwd[7] * ay + Rwd[8] * az, dt, still});
+        if (imuQ.size() > 4000) imuQ.subList(0, 2000).clear();
     }
 
     @Override public void onAccuracyChanged(Sensor s, int a) { }
