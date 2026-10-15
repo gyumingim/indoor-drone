@@ -172,7 +172,7 @@ cv.addEventListener('wheel', e => { rad = Math.max(0.3, Math.min(60, rad * (e.de
 // ---------------- data-flow diagram ----------------
 const NODES = {
   camB:  {x: 10,  y: 12,  t: '후면 카메라',   cmd: 'back',  fi: 3},
-  imu:   {x: 10,  y: 92,  t: 'IMU (자이로·가속도)'},
+  imu:   {x: 10,  y: 92,  t: 'IMU (자이로·가속도)', cmd: 'imu', fi: 6},
   camF:  {x: 10,  y: 172, t: '전면 카메라'},
   vio:   {x: 270, y: 12,  t: 'ARCore VIO',   cmd: 'vio',   fi: 0},
   aruco: {x: 270, y: 92,  t: 'ArUco 태그',    cmd: 'aruco', fi: 2},
@@ -185,7 +185,7 @@ const EDGES = [
   ['camB', 'vio', '영상'], ['imu', 'vio', ''], ['camB', 'aruco', '영상'],
   ['camF', 'fvo', '영상'], ['imu', 'fvo', '회전 빼기'],
   ['vio', 'fuse', '연속 위치'], ['aruco', 'fuse', '절대 보정'], ['fvo', 'fuse', '대체 위치'],
-  ['imu', 'fuse', '자세'], ['vio', 'fvo', '스케일 학습', true], ['fuse', 'out', ''],
+  ['imu', 'fuse', '자세 · 적분 위치'], ['vio', 'fvo', '스케일 학습', true], ['fuse', 'out', ''],
 ];
 const svgNS = 'http://www.w3.org/2000/svg';
 const nodeEls = {}, edgeEls = [];
@@ -234,14 +234,15 @@ function setNode(id, state, sub, sub2) {
   if (n.key) n.key.textContent = isOn(n.fi) ? (n.waiting ? '켬 (대기)' : '켬 ●') : '끔 ○';
 }
 function renderFlow(r) {
-  const fl = r.flags || 'VFABsr';
+  const fl = r.flags || 'VFABsri';
   const back = fl[3] === 'B', useV = fl[0] === 'V', useF = fl[1] === 'F', useA = fl[2] === 'A';
   const src = r.src || '';
   const vioTrk = back && r.st === 'TRACKING';
   const fOk = (r.ffps || 0) > 1;
   NODES.vio.waiting = !back; NODES.aruco.waiting = !back;
   setNode('camB', back ? 'on' : 'off', back ? `ARCore ${(r.afps || 0).toFixed(0)} fps · 640×480` : '꺼짐 (ARCore 정지)', back ? 'VIO·ArUco·녹화에 사용' : 'VIO·ArUco 안 됨');
-  setNode('imu', 'on', '가속도·자이로 500 Hz', '회전벡터 → 기울기 보정');
+  const useI = fl[6] === 'I';
+  setNode('imu', 'on', useI ? '위치 적분 켬 (카메라 없을 때)' : '자세만 · 위치 적분 끔', '가속도 2번 적분 → 위치 (빨리 틀어짐)');
   setNode('camF', fOk ? 'on' : 'bad', fOk ? `${r.ffps.toFixed(0)} fps · 특징점 ${r.ff}` : '안 들어옴', (r.fstat || '').replace(/_/g, ' '));
   setNode('vio', !useV || !back ? 'off' : (vioTrk ? 'on' : 'bad'), !back ? '후면 카메라 꺼짐' : (useV ? (vioTrk ? '추적 중' : '추적 잃음: ' + r.st) : '사용 안 함'), '카메라 + IMU → 연속 위치');
   setNode('aruco', !useA || !back ? 'off' : (r.tags > 0 ? 'on' : null),
@@ -251,13 +252,13 @@ function renderFlow(r) {
     useF ? `스케일 ${(r.sc * 1000).toFixed(2)} mm/px (${r.smode === 'L' ? '학습됨' : '천장 2 m 가정'})` : '사용 안 함',
     '천장 흐름 → 수평 이동');
   setNode('fuse', src === 'LOST' ? 'bad' : 'on', '출처: ' + src, src === 'ARUCO+VIO' ? 'VIO에 태그 보정' : src === 'VIO' ? '태그 안 보임 → VIO로 이어감'
-    : src === 'FRONT_VO' ? '전면 VO로 수평 이동' : src === 'ATT_ONLY' ? (!useF ? '전면 VO 꺼짐 → 위치 고정 (IMU만으론 위치 못 냄)' : !fOk ? '전면 카메라 영상 없음 → 위치 고정' : '전면 VO 대기 → 위치 고정') : src === 'ARUCO' ? '태그만' : src === 'VIO_LOCAL' ? '태그 본 적 없음' : '');
+    : src === 'FRONT_VO' ? '전면 VO로 수평 이동' : src === 'IMU_ONLY' ? 'IMU 적분만으로 위치 (드리프트 비교용)' : src === 'ATT_ONLY' ? (!useF ? '전면 VO 꺼짐 → 위치 고정 (IMU 상자를 켜면 IMU로 적분)' : !fOk ? '전면 카메라 영상 없음 → 위치 고정' : '전면 VO 대기 → 위치 고정') : src === 'ARUCO' ? '태그만' : src === 'VIO_LOCAL' ? '태그 본 적 없음' : '');
   setNode('out', 'on', `X ${r.p[0].toFixed(2)}  Y ${r.p[1].toFixed(2)}  Z ${r.p[2].toFixed(2)} m`, `속도 ${Math.hypot(r.v[0], r.v[1], r.v[2]).toFixed(2)} m/s`);
   const act = {
     'camB>vio': back && useV, 'imu>vio': back && useV, 'camB>aruco': back,
     'camF>fvo': fOk && useF, 'imu>fvo': fOk && useF,
     'vio>fuse': src.includes('VIO'), 'aruco>fuse': src.startsWith('ARUCO'), 'fvo>fuse': src === 'FRONT_VO',
-    'imu>fuse': src === 'ATT_ONLY' || (src === 'FRONT_VO' && !back), 'vio>fvo': back && vioTrk && useF, 'fuse>out': src !== 'LOST',
+    'imu>fuse': src === 'ATT_ONLY' || src === 'IMU_ONLY' || (src === 'FRONT_VO' && !back), 'vio>fvo': back && vioTrk && useF, 'fuse>out': src !== 'LOST',
   };
   for (const e of edgeEls) e.path.classList.toggle('on', !!act[e.a + '>' + e.b]);
 }
@@ -300,7 +301,7 @@ es.onmessage = ev => {
   $('src').textContent = r.src; $('src').className = 'pill ' + (r.src.startsWith('ARUCO') ? 'ok' : (r.src === 'VIO' ? '' : 'bad'));
   $('tags').textContent = r.tags + (r.tags ? '  (' + r.rep.toFixed(2) + ' px)' : '');
   $('rec').hidden = !r.rec;
-  const fl = r.flags || 'VFABsr';
+  const fl = r.flags || 'VFABsri';
   lastFlags = fl;
   renderFlow(r);
   document.querySelectorAll('.ctl .tg').forEach(b => {

@@ -109,6 +109,8 @@ public class FrontCam implements SensorEventListener {
         thread.start();
         handler = new Handler(thread.getLooper());
         if (grv != null) sm.registerListener(this, grv, SensorManager.SENSOR_DELAY_FASTEST, handler);
+        Sensor lin = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+        if (lin != null) sm.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, handler);
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             String id = null;
@@ -197,7 +199,29 @@ public class FrontCam implements SensorEventListener {
     }
 
     // ---------------- rotation vector ----------------
+    // linear acceleration (gravity removed) rotated into the GRV world: {ax, ay, az, dt}
+    private final java.util.ArrayList<float[]> imuQ = new java.util.ArrayList<>();
+    private long lastAccT;
+
+    public synchronized float[][] drainImu() {
+        float[][] r = imuQ.toArray(new float[0][]);
+        imuQ.clear();
+        return r;
+    }
+
     @Override public void onSensorChanged(SensorEvent e) {
+        if (e.sensor.getType() == Sensor.TYPE_LINEAR_ACCELERATION) {
+            synchronized (this) {
+                float dt = lastAccT > 0 ? (e.timestamp - lastAccT) * 1e-9f : 0;
+                lastAccT = e.timestamp;
+                if (!haveRot || dt <= 0 || dt > 0.1f) return;
+                float ax = e.values[0], ay = e.values[1], az = e.values[2];
+                imuQ.add(new float[]{Rwd[0] * ax + Rwd[1] * ay + Rwd[2] * az, Rwd[3] * ax + Rwd[4] * ay + Rwd[5] * az,
+                        Rwd[6] * ax + Rwd[7] * ay + Rwd[8] * az, dt});
+                if (imuQ.size() > 4000) imuQ.subList(0, 2000).clear();
+            }
+            return;
+        }
         synchronized (this) {
             SensorManager.getRotationMatrixFromVector(Rwd, e.values);
             haveRot = true;

@@ -93,7 +93,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private long lastMapSend, lastArAccept;
     private File mapFile;
     // source toggles for comparing VO performance; ArUco (when not used for correction) is the reference
-    private volatile boolean useVio = true, useFront = true, useAruco = true;
+    private volatile boolean useVio = true, useFront = true, useAruco = true, useImu = false;
+    private final float[] imuVel = new float[3];   // IMU-only dead reckoning velocity (floor frame)
     private volatile boolean resetEval = true;
     private double errNow = -1, errSq, errMax, dist;
     private int errN;
@@ -228,6 +229,18 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         else info.setText("카메라 권한이 필요합니다");
     }
 
+    /** IMU-only position: integrate gravity-free acceleration twice (drifts fast; kept for comparison). */
+    private boolean imuStep(float[][] q) {
+        double c = Math.cos(yawOff), sn = Math.sin(yawOff);
+        for (float[] a : q) {
+            double fx = a[0], fy = a[2], fz = -a[1];                      // GRV Z-up -> Y-up
+            double ax = fx * c + fz * sn, az = -fx * sn + fz * c;
+            imuVel[0] += ax * a[3]; imuVel[1] += fy * a[3]; imuVel[2] += az * a[3];
+            drPos[0] += imuVel[0] * a[3]; drPos[1] += imuVel[1] * a[3]; drPos[2] += imuVel[2] * a[3];
+        }
+        return q.length > 0;
+    }
+
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
     private static final double ASSUMED_CEILING_M = 2.0;
     private double frontScale() {
@@ -269,6 +282,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             switch (name) {
                 case "vio": useVio = on; resetEval = true; break;
                 case "front": useFront = on; resetEval = true; break;
+                case "imu": useImu = on; resetEval = true; break;
                 case "aruco": useAruco = on; resetEval = true; break;
                 case "back": setBack(on); resetEval = true; break;
                 case "reset": resetEval = true; break;
@@ -411,10 +425,14 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             src = "ATT_ONLY";
         }
         boolean fOk = useFront && fd[3] > 0 && haveYawOff && scale > 0 && Math.hypot(scale * vx, scale * vz) < 0.5;   // > 0.5 m in one frame = bad
+        float[][] imuQ = front.drainImu();
         if (fOk) {
             drPos[0] += scale * vx;
             drPos[2] += scale * vz;
             src = "FRONT_VO";
+            System.arraycopy(frontVel, 0, imuVel, 0, 3);
+        } else if (useImu && haveYawOff && imuStep(imuQ)) {
+            src = "IMU_ONLY";
         }
         if (fOk && fd[4] > 0) {
             frontVel[0] += 0.3f * ((float) (scale * vx / fd[4]) - frontVel[0]);
@@ -423,13 +441,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
         if (resetEval) { resetEval = false; errSq = errMax = dist = 0; errN = 0; errNow = -1; distPrev = null; }
         float x = drPos[0], yy = drPos[1], z = drPos[2];
-        if (distPrev != null) dist += Math.hypot(x - distPrev[0], z - distPrev[2]);
+        if (distPrev != null) dist += Math.sqrt((x - distPrev[0]) * (x - distPrev[0]) + (yy - distPrev[1]) * (yy - distPrev[1]) + (z - distPrev[2]) * (z - distPrev[2]));
         distPrev = new float[]{x, yy, z};
         Pose out = new Pose(new float[]{x, yy, z}, q);
         float[] nose = out.rotateVector(new float[]{-1, 0, 0});
         double yaw = Math.toDegrees(Math.atan2(-nose[0], -nose[2]));
         trail.add(x, z, (float) yaw);
-        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r";
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r" + (useImu ? "I" : "i");
         server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s,%.1f,%.1f,%s,%s,%s\n",
                 tns, "BACK_OFF", x, yy, z, q[0], q[1], q[2], q[3], yaw, src, 0, 0.0, 0,
                 frontVel[0], frontVel[1], frontVel[2], frontVel[0], frontVel[1], frontVel[2], front.inliers, scale,
@@ -609,11 +627,16 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             frontVel[1] = 0;
             frontVel[2] += a * ((float) (scale * vz / fdt) - frontVel[2]);
         }
-        if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); }
+        float[][] imuQ = front.drainImu();
+        if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); System.arraycopy(vel, 0, imuVel, 0, 3); }
         else if (frontOk && scale > 0 && (haveCorr || !useVio)) {
             drPos[0] += scale * vx; drPos[2] += scale * vz;
             out = new Pose(drPos.clone(), lastQ);
             src = "FRONT_VO";
+            System.arraycopy(frontVel, 0, imuVel, 0, 3);
+        } else if (useImu && haveYawOff && imuStep(imuQ)) {
+            out = new Pose(drPos.clone(), lastQ);
+            src = "IMU_ONLY";
         }
 
         float x = 0, yy = 0, z = 0;
@@ -649,7 +672,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             errSq += errNow * errNow; errN++; errMax = Math.max(errMax, errNow);
         }
         double rmse = errN > 0 ? Math.sqrt(errSq / errN) : -1;
-        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "B" + (scanner ? "S" : "s") + (recording ? "R" : "r");
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "B" + (scanner ? "S" : "s") + (recording ? "R" : "r") + (useImu ? "I" : "i");
         prevTs = tns;
         if (arPose != null) lastArAccept = now;
         // scanner mode: add tags that are not in the map yet (only while the pose is tag-corrected recently)
