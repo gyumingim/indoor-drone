@@ -395,6 +395,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         long tns = SystemClock.elapsedRealtimeNanos();
         double[] fd = front.drain();
         float[] Rwd = front.worldFromDevice();
+        if (!haveYawOff && Rwd != null) { yawOff = 0; haveYawOff = true; }   // never saw the floor frame: use the gyro frame as is
         double cy = Math.cos(yawOff), sy = Math.sin(yawOff);
         double[] vpx = {fd[0], fd[2], -fd[1]};
         double vx = vpx[0] * cy + vpx[2] * sy, vz = -vpx[0] * sy + vpx[2] * cy;
@@ -409,12 +410,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             q = new float[]{(float) qq[0], (float) qq[1], (float) qq[2], (float) qq[3]};
             src = "ATT_ONLY";
         }
-        if (useFront && fd[3] > 0 && haveYawOff && scale > 0) {
+        boolean fOk = useFront && fd[3] > 0 && haveYawOff && scale > 0 && Math.hypot(scale * vx, scale * vz) < 0.5;   // > 0.5 m in one frame = bad
+        if (fOk) {
             drPos[0] += scale * vx;
             drPos[2] += scale * vz;
             src = "FRONT_VO";
         }
-        if (fd[4] > 0) {
+        if (fOk && fd[4] > 0) {
             frontVel[0] += 0.3f * ((float) (scale * vx / fd[4]) - frontVel[0]);
             frontVel[1] = 0;
             frontVel[2] += 0.3f * ((float) (scale * vz / fd[4]) - frontVel[2]);

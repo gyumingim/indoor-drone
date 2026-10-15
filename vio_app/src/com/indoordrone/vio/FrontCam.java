@@ -146,6 +146,13 @@ public class FrontCam implements SensorEventListener {
             android.util.SizeF ss = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
             if (fl != null && ss != null) { fx = fy = fl[0] / ss.getWidth() * W; }
         }
+        if (fx < 150 || fx > 3000 || fy < 150 || fy > 3000) {         // bogus HAL intrinsics -> physical focal length
+            float[] fl = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            android.util.SizeF ss = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            fx = fy = (fl != null && ss != null && ss.getWidth() > 0) ? fl[0] / ss.getWidth() * W : 0.8 * W;
+            if (fx < 150 || fx > 3000) fx = fy = 0.8 * W;
+            cx = W / 2.0; cy = H / 2.0;
+        }
         float[] q = ch.get(CameraCharacteristics.LENS_POSE_ROTATION);   // x, y, z, w : device(sensor) -> camera
         if (q != null && q.length == 4) {
             Rcd = quatToMat(q[0], q[1], q[2], q[3]);
