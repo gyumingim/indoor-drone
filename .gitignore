@@ -1,0 +1,7 @@
+# large third-party libraries: fetched by vio_app/fetch_libs.sh
+vio_app/libs/
+# build outputs
+vio_app/build/
+tags/out/
+pc_viewer/*.log
+__pycache__/

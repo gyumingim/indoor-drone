@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>VIO 위치 보기</title>
+<style>
+  :root { --bg:#0e1419; --panel:#17212b; --fg:#e3eaf1; --muted:#8fa0b2; --acc:#4fc3f7; --hot:#ff7043; --ok:#5fd39a; --bad:#ff8a80; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.5 "Malgun Gothic",system-ui,sans-serif; }
+  #wrap { display:grid; grid-template-columns: 1fr 380px; height:100%; }
+  #view { position:relative; min-width:0; }
+  canvas#three { width:100%; height:100%; display:block; }
+  aside { background:var(--panel); padding:16px; display:grid; gap:14px; align-content:start; overflow:auto; }
+  h1 { font-size:17px; margin:0; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; background:#333; }
+  .pill.ok { background:#12301f; color:var(--ok); } .pill.bad { background:#3a1714; color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td { padding:3px 0; } td.v { text-align:right; font:600 20px/1.3 Consolas,monospace; }
+  td.k { color:var(--muted); }
+  canvas#top { width:100%; aspect-ratio:1; background:#0b1015; border-radius:6px; }
+  button { background:#24313e; color:var(--fg); border:1px solid #33475b; border-radius:6px; padding:8px; cursor:pointer; font:inherit; }
+  button:hover { background:#2d3e4f; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .muted { color:var(--muted); font-size:12px; }
+  .cams { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  figure { margin:0; } figcaption { color:var(--muted); font-size:12px; margin-bottom:4px; }
+  .camwrap { aspect-ratio:1; background:#0b1015; border-radius:6px; overflow:hidden; display:grid; place-items:center; }
+  .camwrap img { width:75%; display:block; }
+  @media (max-width: 800px) { #wrap { grid-template-columns:1fr; grid-template-rows: 55vh auto; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="view"><canvas id="three"></canvas></div>
+  <aside>
+    <div><h1>VIO 위치 (폰 카메라 + IMU)</h1>
+      <span id="conn" class="pill">연결 중</span> <span id="trk" class="pill">-</span> <span id="src" class="pill">-</span> <span id="rec" class="pill" hidden>● 녹화 중</span></div>
+    <table>
+      <tr><td class="k">X (오른쪽 +)</td><td class="v" id="x">–</td></tr>
+      <tr><td class="k">고도 (태그면 기준)</td><td class="v" id="y">–</td></tr>
+      <tr><td class="k">Z (뒤 +)</td><td class="v" id="z">–</td></tr>
+      <tr><td class="k">Yaw</td><td class="v" id="yaw">–</td></tr>
+      <tr><td class="k">이동 속도</td><td class="v" id="spd">–</td></tr>
+      <tr><td class="k">이동 방향 (vx, vy, vz)</td><td class="v" id="vvec" style="font-size:15px">–</td></tr>
+      <tr><td class="k">전면 VO 속도</td><td class="v" id="fspd" style="font-size:15px">–</td></tr>
+      <tr><td class="k">보이는 태그</td><td class="v" id="tags">–</td></tr>
+      <tr><td class="k">갱신</td><td class="v" id="hz">–</td></tr>
+      <tr><td class="k">이동 거리</td><td class="v" id="dist">–</td></tr>
+    </table>
+    <div class="cams">
+      <figure><figcaption>후면 (바닥, ARCore·ArUco)</figcaption><div class="camwrap"><img id="imgB" src="/back.mjpg" alt="후면 카메라" style="transform:rotate(90deg)"></div></figure>
+      <figure><figcaption>전면 (천장, 전면 VO)</figcaption><div class="camwrap"><img id="imgF" src="/front.mjpg" alt="전면 카메라" style="transform:rotate(-90deg)"></div></figure>
+    </div>
+    <div class="muted">노란 화살표 = 이동 방향·속도 (1 m/s = 1 m), 보라 = 전면 카메라만으로 본 속도. 빨간 공 = 기수(폰 윗변).</div>
+    <div><div class="muted">위에서 본 경로 (격자 0.5 m)</div><canvas id="top" width="600" height="600"></canvas></div>
+    <div class="row">
+      <button id="origin">지금 위치를 원점으로</button>
+      <button id="clear">경로 지우기</button>
+      <button id="follow">카메라 따라가기: 켬</button>
+    </div>
+    <div class="muted">단위 m. 원점 = 바닥 태그 0번 중심 (태그를 한 번이라도 보면). 태그를 보기 전에는 추적을 시작한 곳. 출처: ARUCO+VIO = 태그로 보정 중, VIO = 태그 안 보임(VIO로 이어감).</div>
+  </aside>
+</div>
+<script src="/three.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('three');
+const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true});
+renderer.setPixelRatio(devicePixelRatio);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0e1419);
+const cam = new THREE.PerspectiveCamera(55, 1, 0.01, 200);
+cam.position.set(2.2, 2.0, 2.6); cam.lookAt(0, 0, 0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
+const grid = new THREE.GridHelper(10, 20, 0x5a7086, 0x2a3644); scene.add(grid);
+scene.add(new THREE.AxesHelper(0.5));
+// tags from the phone's map (tag frame: x right, y up on the print, z out of the face)
+const tagGroup = new THREE.Group(); scene.add(tagGroup);
+let mapKey = '';
+function drawMap(tags) {
+  const key = JSON.stringify(tags); if (key === mapKey) return; mapKey = key;
+  while (tagGroup.children.length) tagGroup.remove(tagGroup.children[0]);
+  for (const t of tags) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.15), new THREE.MeshBasicMaterial({color: t.id ? 0x9aa7b4 : 0xff7043, side: THREE.DoubleSide}));
+    m.position.set(t.c[0], t.c[1], t.c[2]); m.quaternion.set(t.q[0], t.q[1], t.q[2], t.q[3]);
+    m.translateZ(0.002); tagGroup.add(m);
+  }
+}
+
+// phone body (ARCore camera frame: -Z = viewing direction, +Y = top of image)
+const phone = new THREE.Group();
+// ARCore camera frame of the back camera: -X = phone top edge (drone nose), +Y = phone left side, +Z = screen side
+const body = new THREE.Mesh(new THREE.BoxGeometry(0.147, 0.0706, 0.0076),
+  new THREE.MeshLambertMaterial({color: 0x4fc3f7}));
+phone.add(body);
+const lens = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 16), new THREE.MeshBasicMaterial({color: 0xff7043}));
+lens.rotation.x = Math.PI / 2; lens.position.z = -0.045; phone.add(lens);   // cone shows where the camera looks
+const noseDot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), new THREE.MeshBasicMaterial({color: 0xff1744}));
+noseDot.position.x = -0.085; phone.add(noseDot);                            // red ball = nose (phone top edge)
+scene.add(phone);
+const velArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.01, 0xffd54f, 0.06, 0.035);
+const fvArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.01, 0xe040fb, 0.06, 0.035);
+scene.add(velArrow); scene.add(fvArrow);
+function setArrow(ar, pos, v, k) {
+  const n = Math.hypot(v[0], v[1], v[2]);
+  ar.position.set(pos[0], pos[1], pos[2]);
+  ar.visible = n > 0.01;
+  if (ar.visible) { ar.setDirection(new THREE.Vector3(v[0] / n, v[1] / n, v[2] / n)); ar.setLength(Math.max(0.08, n * k), 0.06, 0.035); }
+}
+
+const MAXP = 50000;
+const pathGeo = new THREE.BufferGeometry();
+const pathPos = new Float32Array(MAXP * 3);
+pathGeo.setAttribute('position', new THREE.BufferAttribute(pathPos, 3));
+pathGeo.setDrawRange(0, 0);
+scene.add(new THREE.Line(pathGeo, new THREE.LineBasicMaterial({color: 0xffd54f})));
+let np = 0, origin = null, last = null, dist = 0, follow = true;
+const pts = [];
+
+// simple orbit: drag to rotate, wheel to zoom
+let az = 0.7, el = 0.6, rad = 3.5, target = new THREE.Vector3();
+let drag = null;
+cv.addEventListener('mousedown', e => drag = [e.clientX, e.clientY]);
+addEventListener('mouseup', () => drag = null);
+addEventListener('mousemove', e => { if (!drag) return; az -= (e.clientX - drag[0]) * 0.008; el = Math.max(-1.4, Math.min(1.4, el + (e.clientY - drag[1]) * 0.008)); drag = [e.clientX, e.clientY]; });
+cv.addEventListener('wheel', e => { rad = Math.max(0.3, Math.min(60, rad * (e.deltaY > 0 ? 1.1 : 0.9))); e.preventDefault(); }, {passive: false});
+
+function resize() { const r = cv.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+function rel(p) { return origin ? [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]] : p; }
+
+function addRow(r) {
+  if (r.src === 'LOST') return;
+  const p = rel(r.p);
+  if (last) dist += Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]);
+  last = p;
+  if (np === MAXP) { pathPos.copyWithin(0, MAXP * 3 / 2); np = MAXP / 2; pts.splice(0, pts.length / 2); }
+  pathPos.set(p, np * 3); np++; pts.push([p[0], p[2]]);
+  phone.position.set(p[0], p[1], p[2]);
+  phone.quaternion.set(r.q[0], r.q[1], r.q[2], r.q[3]);
+  setArrow(velArrow, p, r.v, 1.0);
+  setArrow(fvArrow, p, r.fv, 1.0);
+}
+
+let times = [];
+const es = new EventSource('/stream');
+es.onmessage = ev => {
+  const m = JSON.parse(ev.data);
+  $('conn').textContent = m.st.connected ? '폰 연결됨' : '연결 안 됨 ' + (m.st.err || '');
+  $('conn').className = 'pill ' + (m.st.connected ? 'ok' : 'bad');
+  if (m.st.map) drawMap(m.st.map);
+  if (!m.rows.length) return;
+  const now = performance.now();
+  for (const r of m.rows) { addRow(r); times.push(now); }
+  times = times.filter(t => now - t < 1000);
+  const r = m.rows[m.rows.length - 1];
+  $('trk').textContent = r.st; $('trk').className = 'pill ' + (r.st === 'TRACKING' ? 'ok' : 'bad');
+  if (last) {
+    $('x').textContent = last[0].toFixed(3); $('y').textContent = last[1].toFixed(3); $('z').textContent = last[2].toFixed(3);
+  }
+  $('yaw').textContent = r.yaw.toFixed(1) + '°';
+  $('src').textContent = r.src; $('src').className = 'pill ' + (r.src.startsWith('ARUCO') ? 'ok' : (r.src === 'VIO' ? '' : 'bad'));
+  $('tags').textContent = r.tags + (r.tags ? '  (' + r.rep.toFixed(2) + ' px)' : '');
+  $('rec').hidden = !r.rec;
+  const sp = Math.hypot(r.v[0], r.v[1], r.v[2]);
+  $('spd').textContent = sp.toFixed(2) + ' m/s';
+  $('vvec').textContent = r.v.map(a => (a >= 0 ? '+' : '') + a.toFixed(2)).join(', ');
+  $('fspd').textContent = Math.hypot(r.fv[0], r.fv[2]).toFixed(2) + ' m/s · 특징점 ' + r.ff + ' · ' + (r.sc * 1000).toFixed(2) + ' mm/px';
+  $('hz').textContent = times.length + ' Hz';
+  $('dist').textContent = dist.toFixed(2) + ' m';
+  pathGeo.attributes.position.needsUpdate = true; pathGeo.setDrawRange(0, np);
+};
+es.onerror = () => { $('conn').textContent = '브리지 연결 끊김'; $('conn').className = 'pill bad'; };
+
+$('origin').onclick = () => { if (last && origin) { origin = [origin[0] + last[0], origin[1] + last[1], origin[2] + last[2]]; } np = 0; pts.length = 0; dist = 0; last = null; pathGeo.setDrawRange(0, 0); };
+$('clear').onclick = () => { np = 0; pts.length = 0; dist = 0; pathGeo.setDrawRange(0, 0); };
+$('follow').onclick = () => { follow = !follow; $('follow').textContent = '카메라 따라가기: ' + (follow ? '켬' : '끔'); };
+
+const tctx = $('top').getContext('2d');
+function drawTop() {
+  const W = 600, c = W / 2; tctx.clearRect(0, 0, W, W);
+  let r = 1; for (const p of pts) r = Math.max(r, Math.abs(p[0]) * 1.2, Math.abs(p[1]) * 1.2);
+  const s = c / r;
+  tctx.strokeStyle = '#26323e'; tctx.lineWidth = 1;
+  for (let g = -Math.ceil(r / 0.5) * 0.5; g <= r; g += 0.5) {
+    tctx.beginPath(); tctx.moveTo(c + g * s, 0); tctx.lineTo(c + g * s, W); tctx.stroke();
+    tctx.beginPath(); tctx.moveTo(0, c + g * s); tctx.lineTo(W, c + g * s); tctx.stroke();
+  }
+  tctx.fillStyle = '#8fa0b2'; tctx.font = '22px sans-serif'; tctx.fillText('±' + r.toFixed(1) + ' m', 10, 28);
+  tctx.strokeStyle = '#ffd54f'; tctx.lineWidth = 3; tctx.beginPath();
+  pts.forEach((p, i) => i ? tctx.lineTo(c + p[0] * s, c + p[1] * s) : tctx.moveTo(c + p[0] * s, c + p[1] * s)); tctx.stroke();
+  if (last) { tctx.fillStyle = '#ff7043'; tctx.beginPath(); tctx.arc(c + last[0] * s, c + last[2] * s, 8, 0, 7); tctx.fill(); }
+}
+
+function loop() {
+  if (follow && last) target.lerp(new THREE.Vector3(last[0], last[1], last[2]), 0.1);
+  cam.position.set(target.x + rad * Math.cos(el) * Math.sin(az), target.y + rad * Math.sin(el), target.z + rad * Math.cos(el) * Math.cos(az));
+  cam.lookAt(target);
+  renderer.render(scene, cam);
+  drawTop();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
