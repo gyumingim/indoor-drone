@@ -215,6 +215,22 @@ public class FrontCam implements SensorEventListener {
     // latest raw values for the PC viewer (device axes: x right, y up/top edge, z out of the screen)
     public final float[] rawAcc = new float[3], rawGyro = new float[3], rawLin = new float[3];
 
+    // stillness calibration: hold the phone still for N s, the largest |accel| seen per axis becomes the deadband
+    public final float[] thresh = new float[3];
+    private final float[] calibMax = new float[3];
+    private volatile long calibEnd;
+    public volatile boolean dband = true;
+
+    public synchronized void startCalib(double seconds) {
+        calibMax[0] = calibMax[1] = calibMax[2] = 0;
+        calibEnd = android.os.SystemClock.elapsedRealtimeNanos() + (long) (seconds * 1e9);
+    }
+
+    public double calibRemaining() {
+        long e = calibEnd;
+        return e > 0 ? Math.max(0, (e - android.os.SystemClock.elapsedRealtimeNanos()) * 1e-9) : 0;
+    }
+
     @Override public void onSensorChanged(SensorEvent e) {
         int type = e.sensor.getType();
         if (type == Sensor.TYPE_ACCELEROMETER) { System.arraycopy(e.values, 0, rawAcc, 0, 3); return; }
@@ -222,10 +238,19 @@ public class FrontCam implements SensorEventListener {
         if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
             System.arraycopy(e.values, 0, rawLin, 0, 3);
             synchronized (this) {
+                if (calibEnd > 0) {
+                    if (e.timestamp < calibEnd) for (int k = 0; k < 3; k++) calibMax[k] = Math.max(calibMax[k], Math.abs(e.values[k]));
+                    else { System.arraycopy(calibMax, 0, thresh, 0, 3); calibEnd = 0; }
+                }
                 float dt = lastAccT > 0 ? (e.timestamp - lastAccT) * 1e-9f : 0;
                 lastAccT = e.timestamp;
                 if (!haveRot || dt <= 0 || dt > 0.1f) return;
                 float ax = e.values[0], ay = e.values[1], az = e.values[2];
+                if (dband) {                                   // below the stillness maximum = noise -> 0
+                    if (Math.abs(ax) <= thresh[0]) ax = 0;
+                    if (Math.abs(ay) <= thresh[1]) ay = 0;
+                    if (Math.abs(az) <= thresh[2]) az = 0;
+                }
                 imuQ.add(new float[]{Rwd[0] * ax + Rwd[1] * ay + Rwd[2] * az, Rwd[3] * ax + Rwd[4] * ay + Rwd[5] * az,
                         Rwd[6] * ax + Rwd[7] * ay + Rwd[8] * az, dt});
                 if (imuQ.size() > 4000) imuQ.subList(0, 2000).clear();

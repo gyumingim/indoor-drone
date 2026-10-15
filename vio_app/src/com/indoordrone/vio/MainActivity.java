@@ -250,8 +250,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             double c = Math.cos(yawOff), sn = Math.sin(yawOff), ux = wx, uz = -wy;   // GRV Z-up -> Y-up, then yaw into the floor frame
             fx = ux * c + uz * sn; fy = wz; fz = -ux * sn + uz * c;
         }
-        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
-                a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, imuVel[0], imuVel[1], imuVel[2]));
+        float[] th = front.thresh;
+        server.send(String.format(Locale.US, "IMU;%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.1f,%d\n",
+                a[0], a[1], a[2], g[0], g[1], g[2], l[0], l[1], l[2], fx, fy, fz, imuVel[0], imuVel[1], imuVel[2],
+                th[0], th[1], th[2], front.calibRemaining(), front.dband ? 1 : 0));
     }
 
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
@@ -296,6 +298,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 case "vio": useVio = on; resetEval = true; break;
                 case "front": useFront = on; resetEval = true; break;
                 case "imu": useImu = on; resetEval = true; break;
+                case "calib": { double sec = 3; try { sec = Double.parseDouble(val); } catch (Exception ignored) { } front.startCalib(Math.max(0.5, Math.min(60, sec))); break; }
+                case "dband": front.dband = on; break;
                 case "aruco": useAruco = on; resetEval = true; break;
                 case "back": setBack(on); resetEval = true; break;
                 case "reset": resetEval = true; break;

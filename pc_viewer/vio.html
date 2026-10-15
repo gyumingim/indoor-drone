@@ -51,6 +51,11 @@
   table.imu td:first-child { text-align:left; color:var(--muted); font-family:"Malgun Gothic",sans-serif; white-space:nowrap; }
   table.imu td.u { color:var(--muted); font-size:10px; }
   table.imu tr.sep th { padding-top:6px; }
+  .calib { display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--muted); }
+  .calib input { width:56px; background:#0b1015; color:var(--fg); border:1px solid #33475b; border-radius:6px; padding:5px; font:inherit; }
+  .calib button { padding:5px 8px; font-size:12px; }
+  .calib button.on { background:#12301f; border-color:#2f7a4f; color:var(--ok); }
+  .calib button.off { background:#3a1714; border-color:#7a2f2f; color:var(--bad); }
   canvas#imuplot { width:100%; height:auto; background:#0b1015; border-radius:6px; }
   .legend { color:var(--muted); font-size:11px; }
   .legend span { font-weight:600; margin-right:6px; }
@@ -127,6 +132,12 @@
         <tr><td>가속도 바닥 기준</td><td id="w0">–</td><td id="w1">–</td><td id="w2">–</td><td class="u">m/s²</td></tr>
         <tr><td>IMU 적분 속도</td><td id="iv0">–</td><td id="iv1">–</td><td id="iv2">–</td><td class="u">m/s</td></tr>
       </table>
+      <div class="calib">
+        <label for="calibN">가만히</label><input id="calibN" type="number" min="1" max="60" step="1" value="3"><span>초</span>
+        <button id="calibBtn">정지 측정 시작</button>
+        <button id="dbandBtn" class="on">문턱 적용: 켬</button>
+      </div>
+      <div class="kv sub"><span>문턱 (이하 = 0 취급) x · y · z</span><b id="thr">측정 전 (0)</b></div>
       <canvas id="imuplot" width="700" height="220"></canvas>
       <div class="legend"><span class="cx">X</span><span class="cy">고도</span><span class="cz">Z</span> 바닥 기준 가속도, 최근 6초. 가만히 있어도 0이 아니면 그만큼 IMU 적분이 틀어집니다.</div>
     </section>
@@ -361,6 +372,13 @@ es.onmessage = ev => {
     const u = m.st.imu;
     ['a0', 'a1', 'a2', 'g0', 'g1', 'g2', 'l0', 'l1', 'l2', 'w0', 'w1', 'w2', 'iv0', 'iv1', 'iv2'].forEach((id, k) => $(id).textContent = fmt(u[k], 2));
     imuHist.push([performance.now(), u[9], u[10], u[11]]);
+    if (u.length >= 20) {
+      const rem = u[18], db = u[19] === 1;
+      $('thr').textContent = rem > 0 ? '측정 중… ' + rem.toFixed(1) + ' 초 남음 (폰을 움직이지 마세요)'
+        : (u[15] + u[16] + u[17] > 0 ? [u[15], u[16], u[17]].map(v => v.toFixed(3)).join(' · ') + ' m/s²' : '측정 전 (0)');
+      $('dbandBtn').textContent = '문턱 적용: ' + (db ? '켬' : '끔');
+      $('dbandBtn').className = db ? 'on' : 'off';
+    }
   }
   if (!m.rows.length) return;
   const now = performance.now();
@@ -413,6 +431,8 @@ function drawImu() {
 }
 es.onerror = () => { $('conn').textContent = '브리지 연결 끊김'; $('conn').className = 'pill bad'; };
 
+$('calibBtn').onclick = () => sendCmd('calib', String(Math.max(1, Math.min(60, +$('calibN').value || 3))), '정지 측정 ' + $('calibN').value + '초');
+$('dbandBtn').onclick = () => sendCmd('dband', $('dbandBtn').classList.contains('on') ? '0' : '1', '문턱 적용');
 $('follow').onclick = () => { follow = !follow; $('follow').textContent = '시점 따라가기: ' + (follow ? '켬' : '끔'); };
 
 let lastFlags = 'VFABsri';
