@@ -233,22 +233,20 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     /** IMU-only position: integrate gravity-free acceleration twice (drifts fast; kept for comparison). */
-    private int seenCalibGen, seenCalibGenPure;
+    private int seenCalibGen;
 
-    /** Always-on pure IMU integration of the same corrected samples (never overwritten by the camera). */
+    /** Always-on IMU "velocity" = the corrected accel itself (floor axes), no integration / ZUPT (never overwritten by the camera). */
     private void integratePure(float[][] q, boolean movePos) {
-        if (front.calibGen != seenCalibGenPure) { seenCalibGenPure = front.calibGen; pureVel[0] = pureVel[1] = pureVel[2] = 0; }
         double c = Math.cos(yawOff), sn = Math.sin(yawOff);
         double sx = 0, sy = 0, sz = 0, st = 0;
         for (float[] a : q) {
             double fx = a[0], fy = a[2], fz = -a[1];
             double ax = fx * c + fz * sn, az = -fx * sn + fz * c;
             sx += ax * a[3]; sy += fy * a[3]; sz += az * a[3]; st += a[3];
-            if (a.length > 4 && a[4] > 0) { pureVel[0] = pureVel[1] = pureVel[2] = 0; continue; }
-            pureVel[0] += ax * a[3]; pureVel[1] += fy * a[3]; pureVel[2] += az * a[3];
-            if (movePos) { drPos[0] += pureVel[0] * a[3]; drPos[1] += pureVel[1] * a[3]; drPos[2] += pureVel[2] * a[3]; }
+            if (movePos) { drPos[0] += ax * a[3]; drPos[1] += fy * a[3]; drPos[2] += az * a[3]; }
         }
         if (st > 0) { pureAcc[0] = (float) (sx / st); pureAcc[1] = (float) (sy / st); pureAcc[2] = (float) (sz / st); }
+        System.arraycopy(pureAcc, 0, pureVel, 0, 3);   // velocity := corrected accel, as is
     }
 
     private boolean imuStep(float[][] q) {
