@@ -218,21 +218,26 @@ public class FrontCam implements SensorEventListener {
     // stillness calibration: hold the phone still for N s, the largest |accel| seen per axis becomes the deadband
     // and the velocity integrated while still, divided by the time (= mean acceleration), becomes a bias that is subtracted
     public final float[] thresh = new float[3], bias = new float[3];
-    private final float[] calibMax = new float[3], calibMin = new float[3];
+    private final float[] calibMax = new float[3];
     private final double[] calibVel = new double[3];
     private double calibT;
     private long calibPrevT;
     private volatile long calibEnd;
+    private long calibLen;
+    public volatile int calibPhase;        // 0 idle, 1 = measuring bias, 2 = measuring +-max after bias removal
     public volatile boolean dband = true, useBias = true;
 
+    /** Phase 1 (N s still): bias = integrated velocity / N. Phase 2 (next N s still): thresh = max |accel - bias|. */
     public synchronized void startCalib(double seconds) {
-        for (int k = 0; k < 3; k++) { calibMax[k] = -1e9f; calibMin[k] = 1e9f; calibVel[k] = 0; }
+        for (int k = 0; k < 3; k++) { calibMax[k] = 0; calibVel[k] = 0; }
         calibT = 0;
         calibPrevT = 0;
-        calibEnd = android.os.SystemClock.elapsedRealtimeNanos() + (long) (seconds * 1e9);
+        calibLen = (long) (seconds * 1e9);
+        calibPhase = 1;
+        calibEnd = android.os.SystemClock.elapsedRealtimeNanos() + calibLen;
     }
 
-    public double calibRemaining() {
+    public double calibRemaining() {      // seconds left in the current phase
         long e = calibEnd;
         return e > 0 ? Math.max(0, (e - android.os.SystemClock.elapsedRealtimeNanos()) * 1e-9) : 0;
     }
@@ -246,19 +251,21 @@ public class FrontCam implements SensorEventListener {
             synchronized (this) {
                 if (calibEnd > 0) {
                     if (e.timestamp < calibEnd) {
-                        float cdt = calibPrevT > 0 ? (e.timestamp - calibPrevT) * 1e-9f : 0;
-                        calibPrevT = e.timestamp;
-                        for (int k = 0; k < 3; k++) {
-                            calibMax[k] = Math.max(calibMax[k], e.values[k]);
-                            calibMin[k] = Math.min(calibMin[k], e.values[k]);
-                            calibVel[k] += e.values[k] * cdt;          // velocity that piles up while nothing moves
+                        if (calibPhase == 1) {
+                            float cdt = calibPrevT > 0 ? (e.timestamp - calibPrevT) * 1e-9f : 0;
+                            calibPrevT = e.timestamp;
+                            for (int k = 0; k < 3; k++) calibVel[k] += e.values[k] * cdt;   // velocity piling up while still
+                            calibT += cdt;
+                        } else {
+                            for (int k = 0; k < 3; k++) calibMax[k] = Math.max(calibMax[k], Math.abs(e.values[k] - bias[k]));
                         }
-                        calibT += cdt;
+                    } else if (calibPhase == 1) {
+                        for (int k = 0; k < 3; k++) bias[k] = calibT > 0 ? (float) (calibVel[k] / calibT) : 0;
+                        calibPhase = 2;
+                        calibEnd = e.timestamp + calibLen;
                     } else {
-                        for (int k = 0; k < 3; k++) {
-                            bias[k] = calibT > 0 ? (float) (calibVel[k] / calibT) : 0;   // m/s per s = mean accel
-                            thresh[k] = Math.max(calibMax[k] - bias[k], bias[k] - calibMin[k]);   // spread around the bias
-                        }
+                        System.arraycopy(calibMax, 0, thresh, 0, 3);
+                        calibPhase = 0;
                         calibEnd = 0;
                     }
                 }
