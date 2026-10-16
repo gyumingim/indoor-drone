@@ -73,8 +73,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private final float[] frontVel = new float[3];
     private double yawOff;                // floor <- GRV(Y-up) yaw offset
     private boolean haveYawOff;
-    private double sNum, sDen;            // metres-per-pixel scale for front VO, learned while ARCore tracks
+    private double sNum, sDen;            // (old scalar scale, kept for reference)
     private int sUpdates;
+    // front-flow (floor axes, px) -> floor displacement (m): full 2x2 map learned while ARCore tracks.
+    // A free 2x2 absorbs a wrong sign, swapped/mirrored axes and the scale (focal length / ceiling distance) at once.
+    private final double[] Sff = new double[4], Sdf = new double[4];   // row-major 2x2 normal-equation sums
+    private final double[] A = new double[4];
+    private boolean aLearned;
     private double winDx, winDz, winVx, winVz, winT;   // 0.3 s windows for scale learning
     private final float[] drPos = new float[3];
     private float[] lastQ = {0, 0, 0, 1};
@@ -298,12 +303,45 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     /** metres per pixel of front flow: learned from ARCore motion, else assumed ceiling distance / focal length. */
     private static final double ASSUMED_CEILING_M = 2.0;
-    private double frontScale() {
-        if (sDen > 0 && sUpdates >= 5 && sNum > 0) return sNum / sDen;
-        return ASSUMED_CEILING_M / front.fx();
+    private double frontScale() {        // metres per pixel (display): sqrt|det A|, or the assumed ceiling / focal
+        updateA();
+        return aLearned ? Math.sqrt(Math.abs(A[0] * A[3] - A[1] * A[2])) : ASSUMED_CEILING_M / front.fx();
     }
 
-    private String scaleMode() { return sDen > 0 && sUpdates >= 5 && sNum > 0 ? "L" : "A"; }
+    /** "A" = assumed; learned: "L:<rotation deg>:<M if mirrored>" — shows what the fixed axis model got wrong. */
+    private String scaleMode() {
+        if (!aLearned) return "A";
+        double det = A[0] * A[3] - A[1] * A[2];
+        double ang = det >= 0 ? Math.toDegrees(Math.atan2(A[2] - A[1], A[0] + A[3])) : Math.toDegrees(Math.atan2(A[2] + A[1], A[0] - A[3]));
+        return String.format(Locale.US, "L:%+.0f:%s", ang, det < 0 ? "M" : "");
+    }
+
+    private void addWindow(double fx, double fz, double dx, double dz) {
+        double k = 0.97;                                   // forget old windows slowly
+        for (int i = 0; i < 4; i++) { Sff[i] *= k; Sdf[i] *= k; }
+        Sff[0] += fx * fx; Sff[1] += fx * fz; Sff[2] += fz * fx; Sff[3] += fz * fz;
+        Sdf[0] += dx * fx; Sdf[1] += dx * fz; Sdf[2] += dz * fx; Sdf[3] += dz * fz;
+        sUpdates++;
+    }
+
+    /** A = (Sdf + lam*A0) (Sff + lam*I)^-1, A0 = assumed scale * I: well-defined even if motion was mostly along one axis. */
+    private void updateA() {
+        if (sUpdates < 6) { aLearned = false; return; }
+        double s0 = ASSUMED_CEILING_M / front.fx();
+        double lam = 0.02 * (Sff[0] + Sff[3]) + 1e-6;
+        double m0 = Sff[0] + lam, m1 = Sff[1], m2 = Sff[2], m3 = Sff[3] + lam;
+        double det = m0 * m3 - m1 * m2;
+        if (Math.abs(det) < 1e-12) { aLearned = false; return; }
+        double i0 = m3 / det, i1 = -m1 / det, i2 = -m2 / det, i3 = m0 / det;
+        double n0 = Sdf[0] + lam * s0, n1 = Sdf[1], n2 = Sdf[2], n3 = Sdf[3] + lam * s0;
+        A[0] = n0 * i0 + n1 * i2; A[1] = n0 * i1 + n1 * i3;
+        A[2] = n2 * i0 + n3 * i2; A[3] = n2 * i1 + n3 * i3;
+        aLearned = true;
+    }
+
+    /** floor displacement (m) for a front flow (vx, vz) in px. */
+    private double mapX(double vx, double vz) { return aLearned ? A[0] * vx + A[1] * vz : frontScale() * vx; }
+    private double mapZ(double vx, double vz) { return aLearned ? A[2] * vx + A[3] * vz : frontScale() * vz; }
 
     // ---------------- controls (phone buttons and PC commands share this) ----------------
     private Button bClear, bMode, bSave, bBack, bVio, bFront, bAr, bEval;
@@ -485,21 +523,21 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             q = new float[]{(float) qq[0], (float) qq[1], (float) qq[2], (float) qq[3]};
             src = "ATT_ONLY";
         }
-        boolean fOk = useFront && fd[3] > 0 && haveYawOff && scale > 0 && Math.hypot(scale * vx, scale * vz) < 0.5;   // > 0.5 m in one frame = bad
+        boolean fOk = useFront && fd[3] > 0 && haveYawOff && scale > 0 && Math.hypot(mapX(vx, vz), mapZ(vx, vz)) < 0.5;   // > 0.5 m in one frame = bad
         float[][] imuQ = front.drainImu();
         boolean imuPos = !fOk && useImu && haveYawOff;           // IMU position = integral of the IMU velocity (= integral of corrected accel)
         integratePure(imuQ, imuPos);
         if (fOk) {
-            drPos[0] += scale * vx;
-            drPos[2] += scale * vz;
+            drPos[0] += mapX(vx, vz);
+            drPos[2] += mapZ(vx, vz);
             src = "FRONT_VO";
         } else if (imuPos && imuQ.length > 0) {
             src = "IMU_ONLY";
         }
         if (fOk && fd[4] > 0) {
-            frontVel[0] += 0.3f * ((float) (scale * vx / fd[4]) - frontVel[0]);
+            frontVel[0] += 0.3f * ((float) (mapX(vx, vz) / fd[4]) - frontVel[0]);
             frontVel[1] = 0;
-            frontVel[2] += 0.3f * ((float) (scale * vz / fd[4]) - frontVel[2]);
+            frontVel[2] += 0.3f * ((float) (mapZ(vx, vz) / fd[4]) - frontVel[2]);
         }
         if (resetEval) { resetEval = false; errSq = errMax = dist = 0; errN = 0; errNow = -1; distPrev = null; }
         float x = drPos[0], yy = drPos[1], z = drPos[2];
@@ -675,11 +713,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             winVx += vx; winVz += vz; winT += dt;
             if (winT >= 0.3) {                               // compare ARCore motion and front flow over the same ~0.3 s
                 double vv = winVx * winVx + winVz * winVz;
-                if (vv > 25 && winDx * winDx + winDz * winDz > 1e-4) {
-                    sNum = 0.95 * sNum + (winDx * winVx + winDz * winVz);
-                    sDen = 0.95 * sDen + vv;
-                    sUpdates++;
-                }
+                if (vv > 25 && winDx * winDx + winDz * winDz > 1e-4) addWindow(winVx, winVz, winDx, winDz);
                 winDx = winDz = winVx = winVz = winT = 0;
             }
         } else { winDx = winDz = winVx = winVz = winT = 0; }
@@ -687,9 +721,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         double fdt = fd[4];                                  // front-camera time covered (its own timestamps)
         if (fdt > 0) {
             float a = 0.3f;
-            frontVel[0] += a * ((float) (scale * vx / fdt) - frontVel[0]);
+            frontVel[0] += a * ((float) (mapX(vx, vz) / fdt) - frontVel[0]);
             frontVel[1] = 0;
-            frontVel[2] += a * ((float) (scale * vz / fdt) - frontVel[2]);
+            frontVel[2] += a * ((float) (mapZ(vx, vz) / fdt) - frontVel[2]);
         }
         float[][] imuQ = front.drainImu();
         boolean frontPos = out == null && frontOk && scale > 0 && (haveCorr || !useVio);
@@ -697,7 +731,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         integratePure(imuQ, imuPos);
         if (out != null) { System.arraycopy(out.getTranslation(), 0, drPos, 0, 3); lastQ = out.getRotationQuaternion(); }
         else if (frontPos) {
-            drPos[0] += scale * vx; drPos[2] += scale * vz;
+            drPos[0] += mapX(vx, vz); drPos[2] += mapZ(vx, vz);
             out = new Pose(drPos.clone(), lastQ);
             src = "FRONT_VO";
         } else if (imuPos && imuQ.length > 0) {

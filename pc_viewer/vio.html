@@ -347,7 +347,7 @@ function renderFlow(r) {
     !back ? '후면 카메라 꺼짐' : (useA ? `보이는 태그 ${r.tags}개 · ${r.gate || '-'}` : '보정 끔 → 정답으로만 사용'),
     useA ? '보이면 위치를 바로잡음' : '오차 측정 중');
   setNode('fvo', !useF ? 'off' : (fOk ? 'on' : 'bad'),
-    useF ? `스케일 ${(r.sc * 1000).toFixed(2)} mm/px (${r.smode === 'L' ? '학습됨' : '천장 2 m 가정'})` : '사용 안 함',
+    useF ? `스케일 ${(r.sc * 1000).toFixed(2)} mm/px (${(r.smode || '').startsWith('L') ? '학습됨, 축 회전 ' + (r.smode.split(':')[1] || '') + '°' + ((r.smode.split(':')[2] || '') === 'M' ? ' 좌우반전' : '') : '천장 2 m 가정'})` : '사용 안 함',
     '천장 흐름 → 수평 이동');
   setNode('fuse', src === 'LOST' ? 'bad' : 'on', '출처: ' + src, src === 'ARUCO+VIO' ? 'VIO에 태그 보정' : src === 'VIO' ? '태그 안 보임 → VIO로 이어감'
     : src === 'FRONT_VO' ? '전면 VO로 수평 이동' : src === 'IMU_ONLY' ? 'IMU 적분만으로 위치 (드리프트 비교용)' : src === 'ATT_ONLY' ? (!useF ? '전면 VO 꺼짐 → 위치 고정 (IMU 상자를 켜면 IMU로 적분)' : !fOk ? '전면 카메라 영상 없음 → 위치 고정' : '전면 VO 대기 → 위치 고정') : src === 'ARUCO' ? '태그만' : src === 'VIO_LOCAL' ? '태그 본 적 없음' : '');
@@ -465,7 +465,7 @@ es.onmessage = ev => {
   $('spd').textContent = Math.hypot(r.v[0], r.v[1], r.v[2]).toFixed(2);
   $('vvec').textContent = r.v.map(a => fmt(a, 2)).join(' · ');
   $('fspd').textContent = Math.hypot(r.fv[0], r.fv[2]).toFixed(2);
-  $('fsc').textContent = r.ff + '개 · ' + (r.sc * 1000).toFixed(2) + ' mm/px' + (r.smode === 'L' ? ' (학습)' : ' (가정)');
+  $('fsc').textContent = r.ff + '개 · ' + (r.sc * 1000).toFixed(2) + ' mm/px' + ((r.smode || '').startsWith('L') ? ' (학습)' : ' (가정)');
   $('hz').textContent = times.length + ' Hz';
   pathGeo.attributes.position.needsUpdate = true; pathGeo.setDrawRange(0, np);
 };
