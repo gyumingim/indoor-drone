@@ -88,7 +88,7 @@
 <div id="wrap">
   <div id="view">
     <div id="flow">
-      <h2>데이터 흐름 — 센서 → 처리 → 융합 → 위치. 파란 점선 = 지금 실제로 쓰이는 길. 테두리 있는 상자를 누르면 켜고 끕니다.</h2>
+      <h2>데이터 흐름 — 센서 → 처리 → 융합 → 위치. 파란 점선 = 지금 실제로 쓰이는 길. 테두리 있는 상자를 누르면 켜고 끕니다. 카메라는 발열 때문에 기본으로 꺼져 있습니다 (후면·전면 카메라 상자를 눌러 켜기).</h2>
       <svg viewBox="0 0 960 250" role="img" aria-label="센서에서 위치까지 데이터 흐름도">
         <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5a7086"/></marker></defs>
         <g id="edges"></g>
@@ -271,7 +271,7 @@ cv.addEventListener('wheel', e => { rad = Math.max(0.3, Math.min(60, rad * (e.de
 const NODES = {
   camB:  {x: 10,  y: 12,  t: '후면 카메라',   cmd: 'back',  fi: 3},
   imu:   {x: 10,  y: 92,  t: 'IMU (자이로·가속도)', cmd: 'imu', fi: 6},
-  camF:  {x: 10,  y: 172, t: '전면 카메라'},
+  camF:  {x: 10,  y: 172, t: '전면 카메라', cmd: 'frontcam', fi: 7},
   vio:   {x: 270, y: 12,  t: 'ARCore VIO',   cmd: 'vio',   fi: 0},
   aruco: {x: 270, y: 92,  t: 'ArUco 태그',    cmd: 'aruco', fi: 2},
   fvo:   {x: 270, y: 172, t: '전면 VO (천장)', cmd: 'front', fi: 1},
@@ -332,7 +332,7 @@ function setNode(id, state, sub, sub2) {
   if (n.key) n.key.textContent = isOn(n.fi) ? (n.waiting ? '켬 (대기)' : '켬 ●') : '끔 ○';
 }
 function renderFlow(r) {
-  const fl = r.flags || 'VFABsri';
+  const fl = r.flags || 'VFABsric';
   const back = fl[3] === 'B', useV = fl[0] === 'V', useF = fl[1] === 'F', useA = fl[2] === 'A';
   const src = r.src || '';
   const vioTrk = back && r.st === 'TRACKING';
@@ -341,7 +341,8 @@ function renderFlow(r) {
   setNode('camB', back ? 'on' : 'off', back ? `ARCore ${(r.afps || 0).toFixed(0)} fps · 640×480` : '꺼짐 (ARCore 정지)', back ? 'VIO·ArUco·녹화에 사용' : 'VIO·ArUco 안 됨');
   const useI = fl[6] === 'I';
   setNode('imu', 'on', useI ? '위치 적분 켬 (카메라 없을 때)' : '자세만 · 위치 적분 끔', '가속도 2번 적분 → 위치 (빨리 틀어짐)');
-  setNode('camF', fOk ? 'on' : 'bad', fOk ? `${r.ffps.toFixed(0)} fps · 특징점 ${r.ff}` : '안 들어옴', (r.fstat || '').replace(/_/g, ' '));
+  const frontCamOn = fl[7] === 'C';
+  setNode('camF', !frontCamOn ? 'off' : (fOk ? 'on' : 'bad'), fOk ? `${r.ffps.toFixed(0)} fps · 특징점 ${r.ff}` : '안 들어옴', (r.fstat || '').replace(/_/g, ' '));
   setNode('vio', !useV || !back ? 'off' : (vioTrk ? 'on' : 'bad'), !back ? '후면 카메라 꺼짐' : (useV ? (vioTrk ? '추적 중' : '추적 잃음: ' + r.st) : '사용 안 함'), '카메라 + IMU → 연속 위치');
   setNode('aruco', !useA || !back ? 'off' : (r.tags > 0 ? 'on' : null),
     !back ? '후면 카메라 꺼짐' : (useA ? `보이는 태그 ${r.tags}개 · ${r.gate || '-'}` : '보정 끔 → 정답으로만 사용'),
@@ -451,7 +452,7 @@ es.onmessage = ev => {
   $('yaw').textContent = r.yaw.toFixed(1) + '°';
   $('tags').textContent = r.tags ? r.tags + '개 (' + r.rep.toFixed(2) + ' px)' : '0';
   $('rec').hidden = !r.rec;
-  const fl = r.flags || 'VFABsri';
+  const fl = r.flags || 'VFABsric';
   lastFlags = fl;
   renderFlow(r);
   document.querySelectorAll('.ctl .tg').forEach(b => {
@@ -505,7 +506,7 @@ $('biasBtn').onclick = () => sendCmd('bias', $('biasBtn').classList.contains('on
 $('dbandBtn').onclick = () => sendCmd('dband', $('dbandBtn').classList.contains('on') ? '0' : '1', '문턱 적용');
 $('follow').onclick = () => { follow = !follow; $('follow').textContent = '시점 따라가기: ' + (follow ? '켬' : '끔'); };
 
-let lastFlags = 'VFABsri';
+let lastFlags = 'VFABsric';
 document.querySelectorAll('.ctl button[data-c]').forEach(b => b.onclick = async () => {
   const c = b.dataset.c;
   let v = '';

@@ -202,7 +202,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 c.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
                 session.configure(c);
             }
-            session.resume();
+            if (backOn) session.resume();                       // back camera stays off until the PC turns it on
         } catch (Exception e) {
             info.setText("ARCore 시작 실패: " + e);
             session = null;
@@ -345,8 +345,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     // ---------------- controls (phone buttons and PC commands share this) ----------------
     private Button bClear, bMode, bSave, bBack, bVio, bFront, bAr, bEval;
-    private volatile boolean backOn = true;      // applied state (GL thread)
-    private volatile boolean wantBack = true;    // requested state (UI / PC)
+    private volatile boolean backOn = false;     // applied state (GL thread). Cameras start OFF: turned on from the PC (heat)
+    private volatile boolean wantBack = false;   // requested state (UI / PC)
 
     private Button btn(LinearLayout row, android.view.View.OnClickListener l) {
         Button b = new Button(this);
@@ -384,6 +384,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 case "hover": front.ctl.on = on; break;
                 case "aruco": useAruco = on; resetEval = true; break;
                 case "back": setBack(on); resetEval = true; break;
+                case "frontcam": if (on) front.openCamera(); else front.closeCamera(); resetEval = true; break;
+                case "cams": setBack(on); if (on) front.openCamera(); else front.closeCamera(); resetEval = true; break;
                 case "reset": resetEval = true; pureVel[0] = pureVel[1] = pureVel[2] = 0; break;
                 case "clear": resetOrigin = true; trail.clear(); break;
                 case "scanner": scanner = on; break;
@@ -547,7 +549,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         float[] nose = out.rotateVector(new float[]{-1, 0, 0});
         double yaw = Math.toDegrees(Math.atan2(-nose[0], -nose[2]));
         trail.add(x, z, (float) yaw);
-        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r" + (useImu ? "I" : "i");
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "b" + (scanner ? "S" : "s") + "r" + (useImu ? "I" : "i") + (front.camOn ? "C" : "c");
         server.send(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.1f,%s,%d,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%.5f,%.4f,%.4f,%.4f,%.3f,%s,%.1f,%.1f,%s,%s,%s\n",
                 tns, "BACK_OFF", x, yy, z, q[0], q[1], q[2], q[3], yaw, src, 0, 0.0, 0,
                 ("IMU_ONLY".equals(src) ? pureVel : frontVel)[0], ("IMU_ONLY".equals(src) ? pureVel : frontVel)[1], ("IMU_ONLY".equals(src) ? pureVel : frontVel)[2],
@@ -781,7 +783,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             errSq += errNow * errNow; errN++; errMax = Math.max(errMax, errNow);
         }
         double rmse = errN > 0 ? Math.sqrt(errSq / errN) : -1;
-        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "B" + (scanner ? "S" : "s") + (recording ? "R" : "r") + (useImu ? "I" : "i");
+        String flags = (useVio ? "V" : "v") + (useFront ? "F" : "f") + (useAruco ? "A" : "a") + "B" + (scanner ? "S" : "s") + (recording ? "R" : "r") + (useImu ? "I" : "i") + (front.camOn ? "C" : "c");
         prevTs = tns;
         if (arPose != null) lastArAccept = now;
         // scanner mode: add tags that are not in the map yet (only while the pose is tag-corrected recently)

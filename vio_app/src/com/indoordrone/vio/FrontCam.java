@@ -120,6 +120,15 @@ public class FrontCam implements SensorEventListener {
         Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), gyr = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_FASTEST, sh);
         if (gyr != null) sm.registerListener(this, gyr, SensorManager.SENSOR_DELAY_FASTEST, sh);   // fast: rate damping of the hover controller
+        status = "꺼짐 (PC에서 켜기)";
+    }
+
+    /** Camera is opened only on request (PC "전면 카메라" on): it heats the phone. Sensors run regardless. */
+    public volatile boolean camOn;
+
+    public synchronized void openCamera() {
+        if (camOn || handler == null) return;
+        camOn = true;
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             String id = null;
@@ -197,10 +206,20 @@ public class FrontCam implements SensorEventListener {
         } catch (Exception e) { status = "세션 오류 " + e.getMessage(); }
     }
 
-    public void stop() {
+    public synchronized void closeCamera() {
         try { if (sess != null) sess.close(); } catch (Exception ignored) { }
         try { if (dev != null) dev.close(); } catch (Exception ignored) { }
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
+        sess = null; dev = null; reader = null;
+        prev = null; prevPts = null; prevRwd = null; prevImgT = 0;
+        camOn = false;
+        features = inliers = 0;
+        fps = 0;
+        status = "꺼짐 (PC에서 켜기)";
+    }
+
+    public void stop() {
+        closeCamera();
         if (sm != null) sm.unregisterListener(this);
         if (thread != null) thread.quitSafely();
         if (sensThread != null) sensThread.quitSafely();
