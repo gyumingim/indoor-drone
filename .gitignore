@@ -5,3 +5,4 @@ vio_app/build/
 tags/out/
 pc_viewer/*.log
 __pycache__/
+*.keystore
